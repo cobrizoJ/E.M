@@ -1,0 +1,212 @@
+/**
+ * Web Speech API TTS wrapper:
+ * - Single-utterance playback (0.75x / 1.0x)
+ * - Sequential ReadAloud playlist playback with pause/resume, voice selection,
+ *   shadowing gap, and real-time line + word boundary callbacks.
+ */
+(function () {
+  let currentBtn = null;
+  let cachedVoices = [];
+  let queueSession = null;
+
+  function loadVoices() {
+    if (!('speechSynthesis' in window)) return [];
+    cachedVoices = window.speechSynthesis.getVoices();
+    return cachedVoices;
+  }
+
+  if ('speechSynthesis' in window) {
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+
+  function getEnglishVoices() {
+    const voices = cachedVoices.length ? cachedVoices : loadVoices();
+    const enVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+    const score = (v) => {
+      let s = 0;
+      if (v.lang === 'en-US') s += 20;
+      if (/natural|online/i.test(v.name)) s += 30;
+      if (/google us english/i.test(v.name)) s += 25;
+      if (/aria|jenny|guy|samantha|ava|allison/i.test(v.name)) s += 15;
+      return s;
+    };
+    return enVoices.slice().sort((a, b) => score(b) - score(a));
+  }
+
+  function pickEnglishVoice(voiceURI) {
+    const enVoices = getEnglishVoices();
+    if (!enVoices.length) return null;
+    if (voiceURI) {
+      const exact = enVoices.find((v) => v.voiceURI === voiceURI);
+      if (exact) return exact;
+    }
+    return enVoices[0];
+  }
+
+  function stop() {
+    if (queueSession) {
+      queueSession.cancelled = true;
+      if (queueSession.gapTimer) clearTimeout(queueSession.gapTimer);
+      queueSession = null;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (currentBtn) {
+      currentBtn.classList.remove('playing');
+      currentBtn = null;
+    }
+  }
+
+  function speak(text, rate, btnEl, voiceURI) {
+    if (!('speechSynthesis' in window)) {
+      alert('이 브라우저는 음성 합성(Web Speech API)을 지원하지 않습니다.');
+      return;
+    }
+
+    const wasSamePlaying = currentBtn === btnEl && btnEl?.classList.contains('playing');
+    stop();
+    if (wasSamePlaying) return;
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voice = pickEnglishVoice(voiceURI);
+    if (voice) utterance.voice = voice;
+    utterance.lang = voice?.lang || 'en-US';
+    utterance.rate = rate || 1.0;
+    utterance.pitch = 1.0;
+
+    if (btnEl) {
+      currentBtn = btnEl;
+      btnEl.classList.add('playing');
+    }
+
+    utterance.onend = () => {
+      if (btnEl) btnEl.classList.remove('playing');
+      if (currentBtn === btnEl) currentBtn = null;
+    };
+
+    utterance.onerror = () => {
+      if (btnEl) btnEl.classList.remove('playing');
+      if (currentBtn === btnEl) currentBtn = null;
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
+
+  /**
+   * Play a list of items sequentially with word-boundary highlighting.
+   * items: [{ text: string }]
+   */
+  function playQueue(items, options = {}) {
+    if (!('speechSynthesis' in window)) {
+      alert('이 브라우저는 음성 합성(Web Speech API)을 지원하지 않습니다.');
+      return;
+    }
+
+    stop();
+
+    const session = {
+      cancelled: false,
+      paused: false,
+      index: options.startIndex || 0,
+      gapTimer: null,
+      items,
+      rate: options.rate || 1.0,
+      voiceURI: options.voiceURI || '',
+      shadowGapMs: options.shadowGapMs || 0,
+      onLineStart: options.onLineStart || (() => {}),
+      onWordBoundary: options.onWordBoundary || (() => {}),
+      onLineEnd: options.onLineEnd || (() => {}),
+      onComplete: options.onComplete || (() => {})
+    };
+    queueSession = session;
+
+    function speakNext() {
+      if (session.cancelled) return;
+      if (session.index >= session.items.length) {
+        queueSession = null;
+        session.onComplete();
+        return;
+      }
+
+      const idx = session.index;
+      const item = session.items[idx];
+      const text = item.text;
+
+      session.onLineStart(idx, item);
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = pickEnglishVoice(session.voiceURI);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang || 'en-US';
+      utterance.rate = session.rate;
+      utterance.pitch = 1.0;
+
+      utterance.onboundary = (event) => {
+        if (session.cancelled) return;
+        if (event.name === 'word' || typeof event.charIndex === 'number') {
+          session.onWordBoundary(idx, event.charIndex, event.charLength);
+        }
+      };
+
+      utterance.onend = () => {
+        if (session.cancelled) return;
+        session.onLineEnd(idx);
+        session.index += 1;
+        const delay = session.shadowGapMs > 0 ? session.shadowGapMs : 280;
+        session.gapTimer = setTimeout(speakNext, delay);
+      };
+
+      utterance.onerror = () => {
+        if (session.cancelled) return;
+        session.onLineEnd(idx);
+        session.index += 1;
+        session.gapTimer = setTimeout(speakNext, 150);
+      };
+
+      window.speechSynthesis.speak(utterance);
+    }
+
+    speakNext();
+  }
+
+  function pauseQueue() {
+    if (!queueSession || !('speechSynthesis' in window)) return false;
+    if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+      window.speechSynthesis.pause();
+      queueSession.paused = true;
+      return true;
+    }
+    return false;
+  }
+
+  function resumeQueue() {
+    if (!queueSession || !('speechSynthesis' in window)) return false;
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      queueSession.paused = false;
+      return true;
+    }
+    return false;
+  }
+
+  function isQueueActive() {
+    return Boolean(queueSession && !queueSession.cancelled);
+  }
+
+  function isQueuePaused() {
+    return Boolean(queueSession && queueSession.paused);
+  }
+
+  window.VloglishTTS = {
+    getEnglishVoices,
+    speak,
+    stop,
+    playQueue,
+    pauseQueue,
+    resumeQueue,
+    isQueueActive,
+    isQueuePaused
+  };
+})();
