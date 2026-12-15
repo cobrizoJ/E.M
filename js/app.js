@@ -644,22 +644,43 @@
         '<p style="color:var(--muted);font-size:14px;padding:16px 0;">아직 북마크한 표현이 없어요. 퀴즈나 피드백 화면에서 ☆ 북마크를 눌러 저장해 보세요!</p>';
     } else {
       el.bookmarksBody.innerHTML = bookmarkedItems
-        .map(
-          (item) => `
+        .map((item) => {
+          const exampleText = (item.examples && item.examples.casual) || '';
+          const speakText = exampleText
+            ? `${item.expression}. ${exampleText}`
+            : item.expression;
+          return `
           <div class="bookmark-item">
-            <div>
+            <div class="bookmark-item-main">
               <div style="font-weight:800;font-size:15px;">${escapeHtml(item.expression)} <span style="color:var(--coral);font-size:13px;font-weight:700;">${escapeHtml(item.meaning)}</span></div>
-              <div style="font-size:13px;color:var(--charcoal-light);margin-top:4px;">"${escapeHtml(item.examples.casual)}"</div>
+              <div style="font-size:13px;color:var(--charcoal-light);margin-top:4px;">"${escapeHtml(exampleText)}"</div>
               <div style="font-size:12px;color:var(--muted);margin-top:2px;">피해야 할 콩글리시: ${escapeHtml(item.konglish)} ❌</div>
+              <div class="bookmark-tts-row">
+                <button type="button" class="tts-btn" data-bm-tts="${escapeHtml(speakText)}" data-rate="0.75">🐢 0.75x</button>
+                <button type="button" class="tts-btn" data-bm-tts="${escapeHtml(speakText)}" data-rate="1.0">🔊 1.0x</button>
+              </div>
             </div>
             <button type="button" class="bookmark-btn active" data-modal-unbookmark="${item.id}">해제</button>
           </div>
-        `
-        )
+        `;
+        })
         .join('');
+
+      el.bookmarksBody.querySelectorAll('[data-bm-tts]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          resetReadAloudUI();
+          TTS.speak(
+            btn.dataset.bmTts,
+            parseFloat(btn.dataset.rate),
+            btn,
+            el.raVoiceSelect ? el.raVoiceSelect.value : ''
+          );
+        });
+      });
 
       el.bookmarksBody.querySelectorAll('[data-modal-unbookmark]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          TTS.stop();
           Storage.toggleBookmark(btn.dataset.modalUnbookmark, false);
           updateHeaderStats();
           openBookmarksModal();
@@ -786,11 +807,15 @@
     }
 
     el.openBookmarksBtn.addEventListener('click', openBookmarksModal);
-    el.closeBookmarksBtn.addEventListener('click', () =>
-      el.bookmarksModal.classList.remove('open')
-    );
+    el.closeBookmarksBtn.addEventListener('click', () => {
+      TTS.stop();
+      el.bookmarksModal.classList.remove('open');
+    });
     el.bookmarksModal.addEventListener('click', (e) => {
-      if (e.target === el.bookmarksModal) el.bookmarksModal.classList.remove('open');
+      if (e.target === el.bookmarksModal) {
+        TTS.stop();
+        el.bookmarksModal.classList.remove('open');
+      }
     });
 
     el.openSettingsBtn.addEventListener('click', openSettingsModal);

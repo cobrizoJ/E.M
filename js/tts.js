@@ -25,13 +25,37 @@
     const enVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
     const score = (v) => {
       let s = 0;
-      if (v.lang === 'en-US') s += 20;
-      if (/natural|online/i.test(v.name)) s += 30;
-      if (/google us english/i.test(v.name)) s += 25;
-      if (/aria|jenny|guy|samantha|ava|allison/i.test(v.name)) s += 15;
+      const lang = (v.lang || '').toLowerCase();
+      const name = v.name || '';
+      if (lang === 'en-us') s += 20;
+      else if (lang === 'en-gb') s += 15;
+      else if (lang === 'en-au' || lang === 'en-ca') s += 10;
+
+      if (/natural|neural|online/i.test(name)) s += 40;
+      if (/google/i.test(name)) s += 28;
+      if (/enhanced|premium/i.test(name)) s += 25;
+      if (/siri/i.test(name)) s += 22;
+      if (/aria|jenny|guy|samantha|daniel|ava|allison|alex|karen|moira|tessa/i.test(name)) {
+        s += 18;
+      }
+      if (v.localService === false) s += 5;
       return s;
     };
     return enVoices.slice().sort((a, b) => score(b) - score(a));
+  }
+
+  /**
+   * Normalize punctuation and spacing so Web Speech API phrasing and pauses sound natural.
+   */
+  function normalizeSpeechText(text) {
+    return String(text || '')
+      .replace(/[“”]/g, '"')
+      .replace(/[‘’]/g, "'")
+      .replace(/\s*[—–]\s*/g, ', ')
+      .replace(/\.{3,}/g, '. ')
+      .replace(/([,.?!])([^\s"'])/g, '$1 $2')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   function pickEnglishVoice(voiceURI) {
@@ -69,7 +93,7 @@
     stop();
     if (wasSamePlaying) return;
 
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
     const voice = pickEnglishVoice(voiceURI);
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang || 'en-US';
@@ -132,7 +156,7 @@
 
       const idx = session.index;
       const item = session.items[idx];
-      const text = item.text;
+      const text = normalizeSpeechText(item.text);
 
       session.onLineStart(idx, item);
 
