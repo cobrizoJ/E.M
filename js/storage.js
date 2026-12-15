@@ -164,17 +164,39 @@
     if (json.ok === false || json.error) return null;
     const candidate = json.data || json.state || json.record || json.result || json;
     if (!candidate || typeof candidate !== 'object') return null;
+
+    let resolved = candidate;
+    if (typeof candidate.payloadJson === 'string' && candidate.payloadJson.trim()) {
+      try {
+        const parsed = JSON.parse(candidate.payloadJson);
+        if (parsed && typeof parsed === 'object') {
+          resolved = {
+            ...parsed,
+            updatedAt: Number(parsed.updatedAt) || Number(candidate.updatedAt) || 0
+          };
+        }
+      } catch {
+        return null;
+      }
+    } else if (candidate.payloadJson && typeof candidate.payloadJson === 'object') {
+      resolved = {
+        ...candidate.payloadJson,
+        updatedAt:
+          Number(candidate.payloadJson.updatedAt) || Number(candidate.updatedAt) || 0
+      };
+    }
+
     const hasKnownField =
-      'completedIds' in candidate ||
-      'bookmarks' in candidate ||
-      'streak' in candidate ||
-      'history' in candidate ||
-      'updatedAt' in candidate;
-    return hasKnownField ? candidate : null;
+      'completedIds' in resolved ||
+      'bookmarks' in resolved ||
+      'streak' in resolved ||
+      'history' in resolved ||
+      'updatedAt' in resolved;
+    return hasKnownField ? resolved : null;
   }
 
   /**
-   * POST state to Google Apps Script using text/plain to avoid CORS preflight (OPTIONS).
+   * POST state to Google Apps Script using no-cors + text/plain to avoid CORS/302 errors.
    */
   async function pushStateToRemote(userId, state) {
     const url = getWebAppUrl();
@@ -187,8 +209,9 @@
       data: payload
     });
 
-    const res = await fetch(url, {
+    await fetch(url, {
       method: 'POST',
+      mode: 'no-cors',
       redirect: 'follow',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8'
@@ -196,7 +219,6 @@
       body
     });
 
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     setLastSyncAt(Date.now());
     return { ok: true, userId: safeUserId };
   }
