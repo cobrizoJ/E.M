@@ -56,7 +56,12 @@
     closeSettingsBtn: document.getElementById('closeSettingsBtn'),
     aiProviderSelect: document.getElementById('aiProviderSelect'),
     aiApiKeyInput: document.getElementById('aiApiKeyInput'),
-    cloudDbUrlInput: document.getElementById('cloudDbUrlInput'),
+    gsWebAppUrlInput: document.getElementById('gsWebAppUrlInput'),
+    syncSheetBtn: document.getElementById('syncSheetBtn'),
+    lastSyncLabel: document.getElementById('lastSyncLabel'),
+    exportBackupBtn: document.getElementById('exportBackupBtn'),
+    importBackupBtn: document.getElementById('importBackupBtn'),
+    importBackupFile: document.getElementById('importBackupFile'),
     saveSettingsBtn: document.getElementById('saveSettingsBtn'),
     toast: document.getElementById('toast')
   };
@@ -669,10 +674,51 @@
     const saved = Storage.loadState();
     el.aiProviderSelect.value = saved.aiConfig.provider || 'builtin';
     el.aiApiKeyInput.value = saved.aiConfig.apiKey || '';
-    if (el.cloudDbUrlInput) {
-      el.cloudDbUrlInput.value = Storage.getCloudDbUrl();
+    if (el.gsWebAppUrlInput) {
+      el.gsWebAppUrlInput.value = Storage.getWebAppUrl();
     }
     el.settingsModal.classList.add('open');
+  }
+
+  function updateSyncTimeLabel(statusText = null) {
+    if (!el.lastSyncLabel) return;
+    if (statusText) {
+      el.lastSyncLabel.textContent = statusText;
+      return;
+    }
+    const ts = Storage.getLastSyncAt();
+    if (!ts) {
+      el.lastSyncLabel.textContent = '동기화 대기';
+      return;
+    }
+    const d = new Date(ts);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    el.lastSyncLabel.textContent = `동기화 ${hh}:${mm}`;
+  }
+
+  async function runSheetSync({ manual = false } = {}) {
+    if (el.syncSheetBtn) el.syncSheetBtn.disabled = true;
+    if (manual) updateSyncTimeLabel('동기화 중...');
+    try {
+      const res = await Storage.syncWithRemote({ forcePush: manual });
+      if (res.action === 'error') {
+        updateSyncTimeLabel('로컬 모드');
+        if (manual) showToast(`시트 동기화 실패 (${res.error}) · 로컬에 저장됨`);
+        return;
+      }
+      updateSyncTimeLabel();
+      if (res.action === 'pulled') {
+        refreshUserProfileUI();
+        updateHeaderStats();
+        startNewQuiz({ keepSame: false, scroll: false });
+        if (manual) showToast('Google 시트에서 최신 기록을 불러왔어요!');
+      } else if (manual) {
+        showToast('Google 시트에 학습 기록을 동기화했어요!');
+      }
+    } finally {
+      if (el.syncSheetBtn) el.syncSheetBtn.disabled = false;
+    }
   }
 
   function init() {
@@ -757,12 +803,61 @@
 
     el.saveSettingsBtn.addEventListener('click', () => {
       Storage.saveAiConfig(el.aiProviderSelect.value, el.aiApiKeyInput.value);
-      if (el.cloudDbUrlInput) {
-        Storage.setCloudDbUrl(el.cloudDbUrlInput.value);
+      if (el.gsWebAppUrlInput) {
+        Storage.setWebAppUrl(el.gsWebAppUrlInput.value);
       }
       el.settingsModal.classList.remove('open');
       showToast('설정이 저장되었어요.');
     });
+
+    if (el.syncSheetBtn) {
+      el.syncSheetBtn.addEventListener('click', () => {
+        runSheetSync({ manual: true });
+      });
+    }
+
+    if (el.exportBackupBtn) {
+      el.exportBackupBtn.addEventListener('click', () => {
+        const json = Storage.exportBackupJson();
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        const today = new Date().toISOString().slice(0, 10);
+        a.href = url;
+        a.download = `cobrizo-english-backup-${today}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('JSON 백업 파일을 내보냈어요!');
+      });
+    }
+
+    if (el.importBackupBtn && el.importBackupFile) {
+      el.importBackupBtn.addEventListener('click', () => {
+        el.importBackupFile.click();
+      });
+      el.importBackupFile.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            Storage.importBackupJson(String(reader.result || ''));
+            refreshUserProfileUI();
+            updateHeaderStats();
+            startNewQuiz({ keepSame: false, scroll: false });
+            updateSyncTimeLabel();
+            showToast('JSON 백업을 성공적으로 불러왔어요!');
+          } catch (err) {
+            showToast(`백업 불러오기 실패: ${err.message}`);
+          } finally {
+            el.importBackupFile.value = '';
+          }
+        };
+        reader.readAsText(file, 'utf-8');
+      });
+    }
 
     if (el.userProfileForm) {
       el.userProfileForm.addEventListener('submit', async (e) => {
@@ -777,12 +872,11 @@
           }
           refreshUserProfileUI();
           updateHeaderStats();
+          updateSyncTimeLabel();
           if (res.synced) {
-            showToast(`${res.name}님의 학습 기록을 서버에 저장했어요!`);
-          } else if (res.error) {
-            showToast(`서버 저장 실패(${res.error}) · 이 기기에만 저장했어요.`);
+            showToast(`${res.name}님의 학습 기록을 시트에 저장했어요!`);
           } else {
-            showToast(`${res.name}님 기록 저장 완료 (서버 동기화는 ⚙️에서 DB URL 설정 필요)`);
+            showToast(`시트 저장 실패(${res.error || '오프라인'}) · 이 기기에만 저장했어요.`);
           }
         } finally {
           if (el.saveUserBtn) el.saveUserBtn.disabled = false;
@@ -801,24 +895,21 @@
             return;
           }
           if (res.action === 'error') {
-            showToast(`서버 불러오기 오류: ${res.error}`);
+            showToast(`시트 불러오기 오류: ${res.error}`);
             return;
           }
           if (res.action === 'not_found') {
-            showToast(
-              res.hasCloud
-                ? `'${res.name}' 이름으로 서버에 저장된 기록이 없어요.`
-                : `'${res.name}' 기록이 없어요. (서버 연동은 ⚙️에서 DB URL 설정 필요)`
-            );
+            showToast(`'${res.name}' 이름으로 저장된 기록이 없어요.`);
             return;
           }
           refreshUserProfileUI();
           updateHeaderStats();
+          updateSyncTimeLabel();
           startNewQuiz({ keepSame: false, scroll: false });
           showToast(
             res.source === 'cloud'
-              ? `서버에서 ${res.name}님의 학습 기록을 불러왔어요!`
-              : `${res.name}님의 학습 기록을 불러왔어요!`
+              ? `Google 시트에서 ${res.name}님의 기록을 불러왔어요!`
+              : `${res.name}님의 로컬 기록을 불러왔어요!`
           );
         } finally {
           el.loadUserBtn.disabled = false;
@@ -827,9 +918,11 @@
     }
 
     refreshUserProfileUI();
+    updateSyncTimeLabel();
 
-    // Generate an initial set immediately so the user can dive right in
+    // Generate an initial set immediately from localStorage, then sync latest from Google Sheet
     startNewQuiz({ keepSame: false, scroll: false });
+    runSheetSync({ manual: false });
   }
 
   document.addEventListener('DOMContentLoaded', init);

@@ -45,6 +45,10 @@
         <button type="button" class="icon-btn" id="openBookmarksBtn">
           🔖 복습노트 (<span id="bookmarkCount">0</span>)
         </button>
+        <button type="button" class="icon-btn" id="syncSheetBtn" title="Google 시트와 수동 동기화">
+          ☁️ 시트 동기화
+        </button>
+        <span class="sync-time-label" id="lastSyncLabel">동기화 대기</span>
       </div>
     </div>
   </header>
@@ -182,11 +186,19 @@
         <input type="password" id="aiApiKeyInput" placeholder="sk-... 또는 AIza..." />
       </div>
       <div class="form-field" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
-        <label for="cloudDbUrlInput">☁️ 서버 동기화 (Firebase Realtime DB URL)</label>
-        <input type="url" id="cloudDbUrlInput" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+        <label for="gsWebAppUrlInput">☁️ Google 시트 동기화 (Apps Script 웹 앱 URL)</label>
+        <input type="url" id="gsWebAppUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
         <p style="font-size:12px;color:var(--muted);margin-top:6px;">
-          동일한 Firebase DB URL을 입력하면 핸드폰·노트북 어디서든 같은 이름으로 저장/불러오기가 됩니다.
+          기본 웹 앱 URL이 내장되어 있어 어느 기기에서나 자동으로 Google 시트와 동기화됩니다.
         </p>
+      </div>
+      <div class="form-field" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+        <label>💾 JSON 백업 (내보내기 / 가져오기)</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-secondary" id="exportBackupBtn">📤 JSON 내보내기</button>
+          <button type="button" class="btn-secondary" id="importBackupBtn">📥 JSON 가져오기</button>
+          <input type="file" id="importBackupFile" accept="application/json,.json" class="hidden" />
+        </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
         <button type="button" class="btn-primary" id="saveSettingsBtn">설정 저장</button>
