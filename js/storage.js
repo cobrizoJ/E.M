@@ -42,13 +42,26 @@
     };
   }
 
+  function parseUpdatedAt(val) {
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return 0;
+      const asNum = Number(trimmed);
+      if (Number.isFinite(asNum)) return asNum;
+      const parsed = Date.parse(trimmed);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  }
+
   function mergeWithDefault(raw, preserveLocalApiKey = '') {
     const base = defaultState();
     const src = raw && typeof raw === 'object' ? raw : {};
     return {
       ...base,
       ...src,
-      updatedAt: Number(src.updatedAt) || 0,
+      updatedAt: parseUpdatedAt(src.updatedAt),
       streak: { ...base.streak, ...(src.streak || {}) },
       completedIds: Array.isArray(src.completedIds) ? src.completedIds : [],
       bookmarks: Array.isArray(src.bookmarks) ? src.bookmarks : [],
@@ -147,7 +160,7 @@
   function sanitizeForRemote(userId, state) {
     return {
       userId,
-      updatedAt: Number(state.updatedAt) || Date.now(),
+      updatedAt: parseUpdatedAt(state.updatedAt) || Date.now(),
       streak: state.streak || { count: 0, lastDate: null },
       completedIds: Array.isArray(state.completedIds) ? state.completedIds : [],
       bookmarks: Array.isArray(state.bookmarks) ? state.bookmarks : [],
@@ -172,7 +185,8 @@
         if (parsed && typeof parsed === 'object') {
           resolved = {
             ...parsed,
-            updatedAt: Number(parsed.updatedAt) || Number(candidate.updatedAt) || 0
+            updatedAt:
+              parseUpdatedAt(parsed.updatedAt) || parseUpdatedAt(candidate.updatedAt) || 0
           };
         }
       } catch {
@@ -182,7 +196,14 @@
       resolved = {
         ...candidate.payloadJson,
         updatedAt:
-          Number(candidate.payloadJson.updatedAt) || Number(candidate.updatedAt) || 0
+          parseUpdatedAt(candidate.payloadJson.updatedAt) ||
+          parseUpdatedAt(candidate.updatedAt) ||
+          0
+      };
+    } else {
+      resolved = {
+        ...candidate,
+        updatedAt: parseUpdatedAt(candidate.updatedAt)
       };
     }
 
@@ -204,9 +225,15 @@
 
     const safeUserId = getEffectiveUserId(userId);
     const payload = sanitizeForRemote(safeUserId, state);
+    payload.completedIds = Array.isArray(payload.completedIds) ? payload.completedIds : [];
+    payload.bookmarks = Array.isArray(payload.bookmarks) ? payload.bookmarks : [];
+    payload.history = Array.isArray(payload.history) ? payload.history : [];
+
     const body = JSON.stringify({
-      ...payload,
-      data: payload
+      userId: safeUserId,
+      updatedAt: payload.updatedAt,
+      payloadJson: JSON.stringify(payload),
+      payload
     });
 
     await fetch(url, {
