@@ -130,6 +130,19 @@
     el.answeredCount.textContent = `${filled} / ${state.currentQuiz.length} 문항 작성됨`;
   }
 
+  /** Split a prompt into its quoted translation target and surrounding context. */
+  function formatPromptParts(promptText) {
+    const match = String(promptText || '').match(/^(.*?)"([^"]+)"(.*)$/);
+    if (!match) {
+      return { main: promptText || '', sub: '' };
+    }
+    const before = match[1].trim();
+    const quoted = match[2].trim();
+    const after = match[3].replace(/^(이라고|라고|이라며|라며|이며|며|고)\s*/, '').trim();
+    const sub = [before, after].filter(Boolean).join(' ');
+    return { main: quoted, sub };
+  }
+
   function renderQuiz() {
     const saved = Storage.loadState();
     const isAlt = state.promptIndex === 1;
@@ -146,6 +159,7 @@
     el.quizList.innerHTML = state.currentQuiz
       .map((item, idx) => {
         const promptText = item.prompts[state.promptIndex] || item.prompts[0];
+        const promptParts = formatPromptParts(promptText);
         const isBookmarked = saved.bookmarks.includes(item.id);
         const levelLabel = item.level === 'beginner' ? '기초' : '중급';
         return `
@@ -161,7 +175,8 @@
               </button>
             </div>
 
-            <p class="korean-prompt">“${escapeHtml(promptText)}”</p>
+            <p class="korean-prompt">“${escapeHtml(promptParts.main)}”</p>
+            ${promptParts.sub ? `<p class="korean-prompt-sub">${escapeHtml(promptParts.sub)}</p>` : ''}
 
             <div class="hint-grid">
               <div class="hint-box">

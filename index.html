@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vloglish Daily · 브이로그 찐원어민 영어 학습</title>
+  <title>Cobrizo's English Test · 브이로그 찐원어민 영어 학습</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -12,21 +12,25 @@
 <body>
   <header class="site-header">
     <div class="header-inner">
-      <div class="brand" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })">
-        <div class="brand-mark">V</div>
-        <div class="brand-text">
-          <h1>VLOGLISH DAILY</h1>
-          <p>교과서엔 안 나오는 찐원어민 브이로그 영어</p>
+      <div class="header-left">
+        <div class="brand" onclick="window.scrollTo({ top: 0, behavior: 'smooth' })">
+          <div class="brand-mark">C</div>
+          <div class="brand-text">
+            <h1>Cobrizo's English Test</h1>
+            <p>교과서엔 안 나오는 찐원어민 브이로그 영어</p>
+          </div>
+        </div>
+        <div class="title-badges">
+          <span class="stat-pill streak" id="streakBadge">🔥 0일 연속</span>
+          <button type="button" class="icon-btn icon-only" id="openSettingsBtn" aria-label="AI 설정" title="AI 설정">⚙️</button>
         </div>
       </div>
 
       <div class="header-stats">
-        <span class="stat-pill streak" id="streakBadge">🔥 0일 연속</span>
         <span class="stat-pill" id="completedBadge">✅ 0/60 완료</span>
         <button type="button" class="icon-btn" id="openBookmarksBtn">
           🔖 복습노트 (<span id="bookmarkCount">0</span>)
         </button>
-        <button type="button" class="icon-btn" id="openSettingsBtn">⚙️ AI 설정</button>
       </div>
     </div>
   </header>
@@ -71,10 +75,6 @@
       <div class="quiz-list" id="quizList"></div>
 
       <div class="submit-bar">
-        <div>
-          <strong style="font-size:15px;">5문항 작성을 마쳤나요?</strong>
-          <p style="font-size:13px;color:var(--muted);">제출하면 원어민 추천 문장 2가지와 연음 가이드, 쉐도잉 도구가 열려요.</p>
-        </div>
         <button type="button" class="btn-primary" id="submitQuizBtn">
           AI 채점 및 피드백 받기 →
         </button>

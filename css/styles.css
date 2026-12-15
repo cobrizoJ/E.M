@@ -68,6 +68,19 @@ body {
   flex-wrap: wrap;
 }
 
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.title-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -149,6 +162,14 @@ body {
   color: var(--coral);
 }
 
+.icon-btn.icon-only {
+  width: 31px;
+  height: 31px;
+  padding: 0;
+  justify-content: center;
+  font-size: 14px;
+}
+
 /* Main Container */
 .main-container {
   max-width: 980px;
@@ -198,8 +219,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
   padding-top: 18px;
   border-top: 1px solid var(--border);
 }
@@ -207,22 +228,24 @@ body {
 .level-selector {
   display: inline-flex;
   background: var(--bg-subtle);
-  padding: 4px;
+  padding: 3px;
   border-radius: 999px;
   border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .level-btn {
   border: none;
   background: transparent;
-  padding: 8px 18px;
+  padding: 5px 11px;
   border-radius: 999px;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted);
   cursor: pointer;
   transition: all 0.18s ease;
+  white-space: nowrap;
 }
 
 .level-btn.active {
@@ -234,8 +257,26 @@ body {
 .action-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+.generator-controls .action-group {
+  flex-wrap: nowrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.generator-controls .btn-secondary {
+  padding: 7px 12px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.generator-controls .btn-primary {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .btn-primary {
@@ -335,49 +376,58 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 14px;
-  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: nowrap;
 }
 
 .meta-left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .no-badge {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   color: var(--coral);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .level-tag {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  padding: 3px 9px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: var(--bg-subtle);
   color: var(--charcoal-light);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .context-tag {
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 3px 10px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--coral-soft);
   color: var(--coral);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bookmark-btn {
   background: transparent;
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 12px;
+  padding: 3px 8px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   cursor: pointer;
@@ -386,6 +436,8 @@ body {
   gap: 4px;
   font-family: inherit;
   transition: all 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .bookmark-btn.active {
@@ -395,12 +447,20 @@ body {
 }
 
 .korean-prompt {
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.5;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.45;
   letter-spacing: -0.02em;
   color: var(--charcoal);
-  margin-bottom: 16px;
+  margin-bottom: 6px;
+}
+
+.korean-prompt-sub {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--muted);
+  margin-bottom: 14px;
 }
 
 .hint-grid {
@@ -453,9 +513,9 @@ body {
 }
 
 .context-note {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--muted);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .answer-wrap {
@@ -490,14 +550,13 @@ body {
   margin-top: 26px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 14px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 18px 24px;
   box-shadow: var(--shadow-sm);
-  flex-wrap: wrap;
 }
 
 /* Feedback / Results View */
@@ -1048,4 +1107,47 @@ body {
   border: 1px solid var(--border-strong);
   font-family: inherit;
   font-size: 13.5px;
+}
+
+@media (max-width: 640px) {
+  .generator-controls {
+    gap: 6px;
+  }
+
+  .level-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .generator-controls .action-group {
+    gap: 4px;
+  }
+
+  .generator-controls .btn-secondary,
+  .generator-controls .btn-primary {
+    padding: 6px 9px;
+    font-size: 11px;
+    gap: 4px;
+  }
+
+  .card-meta-row {
+    gap: 4px;
+  }
+
+  .meta-left {
+    gap: 4px;
+  }
+
+  .no-badge,
+  .level-tag,
+  .context-tag,
+  .bookmark-btn {
+    font-size: 10px;
+  }
+
+  .level-tag,
+  .context-tag,
+  .bookmark-btn {
+    padding: 2px 6px;
+  }
 }
