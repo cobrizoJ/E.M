@@ -27,6 +27,20 @@
       </div>
 
       <div class="header-stats">
+        <form class="user-profile-form" id="userProfileForm">
+          <input
+            type="text"
+            id="userNameInput"
+            class="user-name-input"
+            list="savedUsersList"
+            placeholder="이름 입력/불러오기"
+            aria-label="학습자 이름"
+            autocomplete="off"
+          />
+          <datalist id="savedUsersList"></datalist>
+          <button type="submit" class="user-save-btn" id="saveUserBtn">저장</button>
+          <button type="button" class="user-load-btn" id="loadUserBtn">불러오기</button>
+        </form>
         <span class="stat-pill" id="completedBadge">✅ 0/60 완료</span>
         <button type="button" class="icon-btn" id="openBookmarksBtn">
           🔖 복습노트 (<span id="bookmarkCount">0</span>)
@@ -38,11 +52,7 @@
   <main class="main-container">
     <!-- Hero & Daily Quiz Generator -->
     <section class="hero-card">
-      <span class="editorial-kicker">DAILY VLOGLISH STUDIO</span>
       <h2>오늘의 브이로그 핵심 표현 5개, 직접 영작하고 쉐도잉까지!</h2>
-      <p class="hero-desc">
-        난이도를 고르고 5개의 한국어 상황 문장을 영어로 옮겨보세요. 콩글리시를 피하고 원어민 연음 가이드와 0.75x/1.0x TTS로 바로 입에 붙일 수 있어요.
-      </p>
 
       <div class="generator-controls">
         <div class="level-selector" role="group" aria-label="난이도 선택">

@@ -19,6 +19,10 @@
 
   // DOM Elements
   const el = {
+    userProfileForm: document.getElementById('userProfileForm'),
+    userNameInput: document.getElementById('userNameInput'),
+    savedUsersList: document.getElementById('savedUsersList'),
+    loadUserBtn: document.getElementById('loadUserBtn'),
     streakBadge: document.getElementById('streakBadge'),
     completedBadge: document.getElementById('completedBadge'),
     bookmarkCount: document.getElementById('bookmarkCount'),
@@ -82,6 +86,14 @@
     el.practiceBookmarksBtn.classList.toggle('hidden', saved.bookmarks.length === 0);
   }
 
+  function refreshUserProfileUI() {
+    if (!el.userNameInput || !el.savedUsersList) return;
+    el.userNameInput.value = Storage.getActiveUser();
+    el.savedUsersList.innerHTML = Storage.getSavedUserNames()
+      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
+      .join('');
+  }
+
   function shuffle(arr) {
     const copy = arr.slice();
     for (let i = copy.length - 1; i > 0; i--) {
@@ -107,7 +119,7 @@
     return prioritized.slice(0, Math.min(5, prioritized.length));
   }
 
-  function startNewQuiz({ customPoolIds = null, keepSame = false } = {}) {
+  function startNewQuiz({ customPoolIds = null, keepSame = false, scroll = true } = {}) {
     TTS.stop();
     if (keepSame && state.currentQuiz.length > 0) {
       state.promptIndex = state.promptIndex === 0 ? 1 : 0;
@@ -122,7 +134,9 @@
     renderQuiz();
     el.feedbackSection.classList.add('hidden');
     el.quizSection.classList.remove('hidden');
-    el.quizSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (scroll) {
+      el.quizSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
   function updateAnsweredCounter() {
@@ -210,6 +224,16 @@
         const idx = Number(e.target.dataset.answerIdx);
         state.answers[idx] = e.target.value;
         updateAnsweredCounter();
+      });
+
+      textarea.addEventListener('focus', (e) => {
+        if (window.innerWidth > 640) return;
+        const card = e.target.closest('.quiz-card');
+        const promptEl = card && card.querySelector('.korean-prompt');
+        if (!promptEl) return;
+        setTimeout(() => {
+          promptEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 180);
       });
     });
 
@@ -732,8 +756,44 @@
       showToast('AI 채점 설정이 저장되었어요.');
     });
 
+    if (el.userProfileForm) {
+      el.userProfileForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const res = Storage.saveUser(el.userNameInput.value);
+        if (res.action === 'empty') {
+          showToast('학습자 이름을 입력해 주세요.');
+          el.userNameInput.focus();
+          return;
+        }
+        refreshUserProfileUI();
+        updateHeaderStats();
+        showToast(`${res.name}님의 학습 기록을 저장했어요!`);
+      });
+    }
+
+    if (el.loadUserBtn) {
+      el.loadUserBtn.addEventListener('click', () => {
+        const res = Storage.loadUser(el.userNameInput.value);
+        if (res.action === 'empty') {
+          showToast('불러올 이름을 입력해 주세요.');
+          el.userNameInput.focus();
+          return;
+        }
+        if (res.action === 'not_found') {
+          showToast(`'${res.name}' 이름으로 저장된 기록이 없어요.`);
+          return;
+        }
+        refreshUserProfileUI();
+        updateHeaderStats();
+        startNewQuiz({ keepSame: false, scroll: false });
+        showToast(`${res.name}님의 학습 기록을 불러왔어요!`);
+      });
+    }
+
+    refreshUserProfileUI();
+
     // Generate an initial set immediately so the user can dive right in
-    startNewQuiz({ keepSame: false });
+    startNewQuiz({ keepSame: false, scroll: false });
   }
 
   document.addEventListener('DOMContentLoaded', init);

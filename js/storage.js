@@ -3,6 +3,8 @@
  */
 (function () {
   const STORAGE_KEY = 'vloglish_daily_state_v1';
+  const PROFILES_KEY = 'vloglish_user_profiles_v1';
+  const ACTIVE_USER_KEY = 'vloglish_active_user_v1';
 
   function getTodayStr() {
     const now = new Date();
@@ -50,9 +52,70 @@
   function saveState(state) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const activeUser = getActiveUser();
+      if (activeUser) {
+        const profiles = loadProfiles();
+        profiles[activeUser] = state;
+        localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+      }
     } catch (e) {
       console.warn('Failed to save state:', e);
     }
+  }
+
+  function loadProfiles() {
+    try {
+      const raw = localStorage.getItem(PROFILES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function getActiveUser() {
+    try {
+      return localStorage.getItem(ACTIVE_USER_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function getSavedUserNames() {
+    return Object.keys(loadProfiles());
+  }
+
+  /** Save current state under a user name and set as active user. */
+  function saveUser(rawName) {
+    const name = String(rawName || '').trim();
+    if (!name) return { action: 'empty', name: '' };
+
+    const profiles = loadProfiles();
+    const current = loadState();
+    profiles[name] = current;
+    localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+    localStorage.setItem(ACTIVE_USER_KEY, name);
+    return { action: 'saved', name, state: current };
+  }
+
+  /** Load an existing user's saved state and set as active user. */
+  function loadUser(rawName) {
+    const name = String(rawName || '').trim();
+    if (!name) return { action: 'empty', name: '' };
+
+    const profiles = loadProfiles();
+    if (!Object.prototype.hasOwnProperty.call(profiles, name)) {
+      return { action: 'not_found', name };
+    }
+
+    const loaded = {
+      ...defaultState(),
+      ...profiles[name],
+      streak: { ...defaultState().streak, ...(profiles[name].streak || {}) },
+      aiConfig: { ...defaultState().aiConfig, ...(profiles[name].aiConfig || {}) }
+    };
+    localStorage.setItem(ACTIVE_USER_KEY, name);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded));
+    return { action: 'loaded', name, state: loaded };
   }
 
   function getEffectiveStreak(state) {
@@ -123,6 +186,10 @@
     getEffectiveStreak,
     recordStudySession,
     toggleBookmark,
-    saveAiConfig
+    saveAiConfig,
+    getActiveUser,
+    getSavedUserNames,
+    saveUser,
+    loadUser
   };
 })();
