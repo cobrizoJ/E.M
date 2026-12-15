@@ -181,6 +181,13 @@
         <label for="aiApiKeyInput">API 키 (외부 LLM 선택 시)</label>
         <input type="password" id="aiApiKeyInput" placeholder="sk-... 또는 AIza..." />
       </div>
+      <div class="form-field" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+        <label for="cloudDbUrlInput">☁️ 서버 동기화 (Firebase Realtime DB URL)</label>
+        <input type="url" id="cloudDbUrlInput" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+        <p style="font-size:12px;color:var(--muted);margin-top:6px;">
+          동일한 Firebase DB URL을 입력하면 핸드폰·노트북 어디서든 같은 이름으로 저장/불러오기가 됩니다.
+        </p>
+      </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
         <button type="button" class="btn-primary" id="saveSettingsBtn">설정 저장</button>
       </div>

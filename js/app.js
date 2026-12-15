@@ -22,6 +22,7 @@
     userProfileForm: document.getElementById('userProfileForm'),
     userNameInput: document.getElementById('userNameInput'),
     savedUsersList: document.getElementById('savedUsersList'),
+    saveUserBtn: document.getElementById('saveUserBtn'),
     loadUserBtn: document.getElementById('loadUserBtn'),
     streakBadge: document.getElementById('streakBadge'),
     completedBadge: document.getElementById('completedBadge'),
@@ -55,6 +56,7 @@
     closeSettingsBtn: document.getElementById('closeSettingsBtn'),
     aiProviderSelect: document.getElementById('aiProviderSelect'),
     aiApiKeyInput: document.getElementById('aiApiKeyInput'),
+    cloudDbUrlInput: document.getElementById('cloudDbUrlInput'),
     saveSettingsBtn: document.getElementById('saveSettingsBtn'),
     toast: document.getElementById('toast')
   };
@@ -667,6 +669,9 @@
     const saved = Storage.loadState();
     el.aiProviderSelect.value = saved.aiConfig.provider || 'builtin';
     el.aiApiKeyInput.value = saved.aiConfig.apiKey || '';
+    if (el.cloudDbUrlInput) {
+      el.cloudDbUrlInput.value = Storage.getCloudDbUrl();
+    }
     el.settingsModal.classList.add('open');
   }
 
@@ -752,41 +757,72 @@
 
     el.saveSettingsBtn.addEventListener('click', () => {
       Storage.saveAiConfig(el.aiProviderSelect.value, el.aiApiKeyInput.value);
+      if (el.cloudDbUrlInput) {
+        Storage.setCloudDbUrl(el.cloudDbUrlInput.value);
+      }
       el.settingsModal.classList.remove('open');
-      showToast('AI 채점 설정이 저장되었어요.');
+      showToast('설정이 저장되었어요.');
     });
 
     if (el.userProfileForm) {
-      el.userProfileForm.addEventListener('submit', (e) => {
+      el.userProfileForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const res = Storage.saveUser(el.userNameInput.value);
-        if (res.action === 'empty') {
-          showToast('학습자 이름을 입력해 주세요.');
-          el.userNameInput.focus();
-          return;
+        if (el.saveUserBtn) el.saveUserBtn.disabled = true;
+        try {
+          const res = await Storage.saveUser(el.userNameInput.value);
+          if (res.action === 'empty') {
+            showToast('학습자 이름을 입력해 주세요.');
+            el.userNameInput.focus();
+            return;
+          }
+          refreshUserProfileUI();
+          updateHeaderStats();
+          if (res.synced) {
+            showToast(`${res.name}님의 학습 기록을 서버에 저장했어요!`);
+          } else if (res.error) {
+            showToast(`서버 저장 실패(${res.error}) · 이 기기에만 저장했어요.`);
+          } else {
+            showToast(`${res.name}님 기록 저장 완료 (서버 동기화는 ⚙️에서 DB URL 설정 필요)`);
+          }
+        } finally {
+          if (el.saveUserBtn) el.saveUserBtn.disabled = false;
         }
-        refreshUserProfileUI();
-        updateHeaderStats();
-        showToast(`${res.name}님의 학습 기록을 저장했어요!`);
       });
     }
 
     if (el.loadUserBtn) {
-      el.loadUserBtn.addEventListener('click', () => {
-        const res = Storage.loadUser(el.userNameInput.value);
-        if (res.action === 'empty') {
-          showToast('불러올 이름을 입력해 주세요.');
-          el.userNameInput.focus();
-          return;
+      el.loadUserBtn.addEventListener('click', async () => {
+        el.loadUserBtn.disabled = true;
+        try {
+          const res = await Storage.loadUser(el.userNameInput.value);
+          if (res.action === 'empty') {
+            showToast('불러올 이름을 입력해 주세요.');
+            el.userNameInput.focus();
+            return;
+          }
+          if (res.action === 'error') {
+            showToast(`서버 불러오기 오류: ${res.error}`);
+            return;
+          }
+          if (res.action === 'not_found') {
+            showToast(
+              res.hasCloud
+                ? `'${res.name}' 이름으로 서버에 저장된 기록이 없어요.`
+                : `'${res.name}' 기록이 없어요. (서버 연동은 ⚙️에서 DB URL 설정 필요)`
+            );
+            return;
+          }
+          refreshUserProfileUI();
+          updateHeaderStats();
+          startNewQuiz({ keepSame: false, scroll: false });
+          showToast(
+            res.source === 'cloud'
+              ? `서버에서 ${res.name}님의 학습 기록을 불러왔어요!`
+              : `${res.name}님의 학습 기록을 불러왔어요!`
+          );
+        } finally {
+          el.loadUserBtn.disabled = false;
         }
-        if (res.action === 'not_found') {
-          showToast(`'${res.name}' 이름으로 저장된 기록이 없어요.`);
-          return;
-        }
-        refreshUserProfileUI();
-        updateHeaderStats();
-        startNewQuiz({ keepSame: false, scroll: false });
-        showToast(`${res.name}님의 학습 기록을 불러왔어요!`);
       });
     }
 

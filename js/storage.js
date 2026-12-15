@@ -5,6 +5,11 @@
   const STORAGE_KEY = 'vloglish_daily_state_v1';
   const PROFILES_KEY = 'vloglish_user_profiles_v1';
   const ACTIVE_USER_KEY = 'vloglish_active_user_v1';
+  const CLOUD_DB_URL_KEY = 'vloglish_cloud_db_url_v1';
+
+  // 모든 기기에서 별도 설정 없이 바로 서버 동기화를 쓰려면 아래에 Firebase Realtime Database URL을 입력하세요.
+  // 예: 'https://your-project-default-rtdb.firebaseio.com'
+  const DEFAULT_CLOUD_DB_URL = '';
 
   function getTodayStr() {
     const now = new Date();
@@ -57,10 +62,85 @@
         const profiles = loadProfiles();
         profiles[activeUser] = state;
         localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+        if (getCloudDbUrl()) {
+          syncProfileToCloud(activeUser, state).catch(() => {});
+        }
       }
     } catch (e) {
       console.warn('Failed to save state:', e);
     }
+  }
+
+  function normalizeDbUrl(url) {
+    return String(url || '').trim().replace(/\/+$/, '');
+  }
+
+  function getCloudDbUrl() {
+    try {
+      const stored = normalizeDbUrl(localStorage.getItem(CLOUD_DB_URL_KEY));
+      return stored || normalizeDbUrl(DEFAULT_CLOUD_DB_URL);
+    } catch {
+      return normalizeDbUrl(DEFAULT_CLOUD_DB_URL);
+    }
+  }
+
+  function setCloudDbUrl(url) {
+    const clean = normalizeDbUrl(url);
+    try {
+      if (clean) localStorage.setItem(CLOUD_DB_URL_KEY, clean);
+      else localStorage.removeItem(CLOUD_DB_URL_KEY);
+    } catch (e) {
+      console.warn('Failed to save cloud DB URL:', e);
+    }
+    return clean;
+  }
+
+  function toSafeProfileKey(name) {
+    const bytes = new TextEncoder().encode(String(name || '').trim().toLowerCase());
+    let bin = '';
+    bytes.forEach((b) => {
+      bin += String.fromCharCode(b);
+    });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function sanitizeForCloud(name, state) {
+    return {
+      userName: name,
+      updatedAt: Date.now(),
+      streak: state.streak || { count: 0, lastDate: null },
+      completedIds: Array.isArray(state.completedIds) ? state.completedIds : [],
+      bookmarks: Array.isArray(state.bookmarks) ? state.bookmarks : [],
+      history: Array.isArray(state.history) ? state.history : [],
+      aiConfig: {
+        provider: (state.aiConfig && state.aiConfig.provider) || 'builtin',
+        apiKey: ''
+      }
+    };
+  }
+
+  async function syncProfileToCloud(name, state) {
+    const dbUrl = getCloudDbUrl();
+    if (!dbUrl) return { ok: false, reason: 'no_url' };
+    const key = toSafeProfileKey(name);
+    const payload = sanitizeForCloud(name, state);
+    const res = await fetch(`${dbUrl}/profiles/${key}.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { ok: true };
+  }
+
+  async function fetchProfileFromCloud(name) {
+    const dbUrl = getCloudDbUrl();
+    if (!dbUrl) return null;
+    const key = toSafeProfileKey(name);
+    const res = await fetch(`${dbUrl}/profiles/${key}.json`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return data && typeof data === 'object' ? data : null;
   }
 
   function loadProfiles() {
@@ -84,8 +164,8 @@
     return Object.keys(loadProfiles());
   }
 
-  /** Save current state under a user name and set as active user. */
-  function saveUser(rawName) {
+  /** Save current state under a user name (local + cloud if configured). */
+  async function saveUser(rawName) {
     const name = String(rawName || '').trim();
     if (!name) return { action: 'empty', name: '' };
 
@@ -94,17 +174,56 @@
     profiles[name] = current;
     localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
     localStorage.setItem(ACTIVE_USER_KEY, name);
-    return { action: 'saved', name, state: current };
+
+    if (!getCloudDbUrl()) {
+      return { action: 'saved', name, state: current, synced: false };
+    }
+
+    try {
+      await syncProfileToCloud(name, current);
+      return { action: 'saved', name, state: current, synced: true };
+    } catch (err) {
+      return { action: 'saved', name, state: current, synced: false, error: err.message };
+    }
   }
 
-  /** Load an existing user's saved state and set as active user. */
-  function loadUser(rawName) {
+  /** Load an existing user's saved state (from cloud first if configured, else local). */
+  async function loadUser(rawName) {
     const name = String(rawName || '').trim();
     if (!name) return { action: 'empty', name: '' };
 
+    const localState = loadState();
+    const dbUrl = getCloudDbUrl();
+
+    if (dbUrl) {
+      try {
+        const cloudData = await fetchProfileFromCloud(name);
+        if (cloudData) {
+          const merged = {
+            ...defaultState(),
+            ...cloudData,
+            streak: { ...defaultState().streak, ...(cloudData.streak || {}) },
+            aiConfig: {
+              ...defaultState().aiConfig,
+              ...(cloudData.aiConfig || {}),
+              apiKey: (localState.aiConfig && localState.aiConfig.apiKey) || ''
+            }
+          };
+          const profiles = loadProfiles();
+          profiles[name] = merged;
+          localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+          localStorage.setItem(ACTIVE_USER_KEY, name);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          return { action: 'loaded', source: 'cloud', name, state: merged };
+        }
+      } catch (err) {
+        return { action: 'error', name, error: err.message };
+      }
+    }
+
     const profiles = loadProfiles();
     if (!Object.prototype.hasOwnProperty.call(profiles, name)) {
-      return { action: 'not_found', name };
+      return { action: 'not_found', name, hasCloud: Boolean(dbUrl) };
     }
 
     const loaded = {
@@ -115,7 +234,7 @@
     };
     localStorage.setItem(ACTIVE_USER_KEY, name);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded));
-    return { action: 'loaded', name, state: loaded };
+    return { action: 'loaded', source: 'local', name, state: loaded };
   }
 
   function getEffectiveStreak(state) {
@@ -189,6 +308,8 @@
     saveAiConfig,
     getActiveUser,
     getSavedUserNames,
+    getCloudDbUrl,
+    setCloudDbUrl,
     saveUser,
     loadUser
   };
