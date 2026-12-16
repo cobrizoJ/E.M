@@ -6,6 +6,8 @@
   const Storage = window.VloglishStorage;
   const TTS = window.VloglishTTS;
   const Evaluator = window.VloglishEvaluator;
+  const Review = window.VloglishReview;
+  let reviewController = null;
 
   const state = {
     selectedLevel: 'all', // 'beginner' | 'intermediate' | 'all'
@@ -635,7 +637,36 @@
     });
   }
 
+  function getReviewController() {
+    if (!reviewController && Review) {
+      reviewController = Review.createController({
+        Storage,
+        TTS,
+        getExpressions: () => expressions,
+        getVoiceURI: () => (el.raVoiceSelect ? el.raVoiceSelect.value : ''),
+        onStatsChange: () => {
+          updateHeaderStats();
+          updateLastSyncLabel();
+        },
+        showToast,
+        onCloseModal: () => {
+          TTS.stop();
+          el.bookmarksModal.classList.remove('open');
+        }
+      });
+    }
+    return reviewController;
+  }
+
   function openBookmarksModal() {
+    const controller = getReviewController();
+    if (controller) {
+      resetReadAloudUI();
+      controller.render(el.bookmarksBody);
+      el.bookmarksModal.classList.add('open');
+      return;
+    }
+
     const saved = Storage.loadState();
     const bookmarkedItems = expressions.filter((e) => saved.bookmarks.includes(e.id));
 

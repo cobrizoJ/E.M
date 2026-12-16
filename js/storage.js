@@ -37,6 +37,7 @@
       streak: { count: 0, lastDate: null },
       completedIds: [],
       bookmarks: [],
+      weakIds: [],
       history: [],
       aiConfig: { provider: 'builtin', apiKey: '' }
     };
@@ -65,6 +66,7 @@
       streak: { ...base.streak, ...(src.streak || {}) },
       completedIds: Array.isArray(src.completedIds) ? src.completedIds : [],
       bookmarks: Array.isArray(src.bookmarks) ? src.bookmarks : [],
+      weakIds: Array.isArray(src.weakIds) ? src.weakIds : [],
       history: Array.isArray(src.history) ? src.history : [],
       aiConfig: {
         ...base.aiConfig,
@@ -164,6 +166,7 @@
       streak: state.streak || { count: 0, lastDate: null },
       completedIds: Array.isArray(state.completedIds) ? state.completedIds : [],
       bookmarks: Array.isArray(state.bookmarks) ? state.bookmarks : [],
+      weakIds: Array.isArray(state.weakIds) ? state.weakIds : [],
       history: Array.isArray(state.history) ? state.history : [],
       aiConfig: {
         provider: (state.aiConfig && state.aiConfig.provider) || 'builtin',
@@ -344,6 +347,35 @@
     return saveState(state);
   }
 
+  /**
+   * Record a bookmark review session (blank / dictation), updating weakIds and history
+   * without disturbing completedIds or daily streak rules unless needed.
+   */
+  function recordReviewSession({ mode = 'review', reviewedIds = [], wrongIds = [], scoreAvg = 0 } = {}) {
+    const state = loadState();
+    const wrongSet = new Set(Array.isArray(wrongIds) ? wrongIds : []);
+    const weakSet = new Set(Array.isArray(state.weakIds) ? state.weakIds : []);
+
+    (Array.isArray(reviewedIds) ? reviewedIds : []).forEach((id) => {
+      if (wrongSet.has(id)) {
+        weakSet.add(id);
+      } else {
+        weakSet.delete(id);
+      }
+    });
+
+    state.weakIds = Array.from(weakSet);
+    state.history.unshift({
+      date: getTodayStr(),
+      level: `review-${mode}`,
+      scoreAvg: Math.round(scoreAvg || 0),
+      expressions: Array.isArray(reviewedIds) ? reviewedIds : []
+    });
+    state.history = state.history.slice(0, 30);
+
+    return saveState(state);
+  }
+
   function toggleBookmark(id, forceValue) {
     const state = loadState();
     const idx = state.bookmarks.indexOf(id);
@@ -505,6 +537,7 @@
     saveState,
     getEffectiveStreak,
     recordStudySession,
+    recordReviewSession,
     toggleBookmark,
     saveAiConfig,
     getActiveUser,
