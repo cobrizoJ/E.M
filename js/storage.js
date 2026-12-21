@@ -7,6 +7,7 @@
   const ACTIVE_USER_KEY = 'vloglish_active_user_v1';
   const GS_WEBAPP_URL_KEY = 'vloglish_gs_webapp_url_v1';
   const LAST_SYNC_KEY = 'vloglish_last_sync_at_v1';
+  const SHARED_EXPRESSIONS_KEY = 'vloglish_shared_expressions_v1';
 
   const DEFAULT_GS_WEBAPP_URL =
     'https://script.google.com/macros/s/AKfycbz2h40qpObIhSmv2ERkTMGV86d56YxMUUv8HsxIpFWw3ewUf6BC00imRGaslNCbnYfC/exec';
@@ -392,7 +393,10 @@
 
   function saveAiConfig(provider, apiKey) {
     const state = loadState();
-    state.aiConfig = { provider, apiKey: (apiKey || '').trim() };
+    const cleanedKey = String(apiKey || '')
+      .replace(/[\r\n]+/g, '')
+      .trim();
+    state.aiConfig = { provider, apiKey: cleanedKey };
     const saved = saveState(state);
     return saved.aiConfig;
   }
@@ -531,6 +535,567 @@
     return nextState;
   }
 
+  function sanitizeCustomId(rawId, fallbackSeed) {
+    const cleaned = String(rawId || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '-');
+    if (cleaned) return cleaned;
+    const seed = fallbackSeed || `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    return `custom-${seed}`;
+  }
+
+  function normalizeSharedExpression(raw, index = 0) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    let src = raw;
+    const nestedJson =
+      raw.expressionJson || raw.payloadJson || raw.dataJson || raw.expressionData;
+    if (typeof nestedJson === 'string' && nestedJson.trim()) {
+      try {
+        const parsed = JSON.parse(nestedJson);
+        if (parsed && typeof parsed === 'object') {
+          src = { ...raw, ...parsed };
+        }
+      } catch {
+        // use raw as-is
+      }
+    } else if (nestedJson && typeof nestedJson === 'object') {
+      src = { ...raw, ...nestedJson };
+    }
+
+    const expression = String(src.expression || src.word || '').trim();
+    if (!expression) return null;
+
+    const level = src.level === 'beginner' ? 'beginner' : 'intermediate';
+    const meaning = String(src.meaning || '').trim() || '직접 추가한 표현';
+    const contextTag = String(src.contextTag || '일상').trim() || '일상';
+    const contextDesc =
+      String(src.contextDesc || '').trim() ||
+      `실제 ${contextTag} 상황에서 자주 쓰이는 표현이에요.`;
+
+    const rawPrompts = Array.isArray(src.prompts)
+      ? src.prompts.map((p) => String(p || '').trim()).filter(Boolean)
+      : [];
+    const prompt1 =
+      rawPrompts[0] ||
+      `일상 대화에서 "${meaning}"라는 의미로 "${expression}"을 넣어 자연스럽게 말해보세요.`;
+    const prompt2 =
+      rawPrompts[1] ||
+      `다른 상황에서도 "${meaning}"의 뉘앙스를 살려 "${expression}"으로 한 문장 만들어 보세요.`;
+
+    const rawExamples =
+      src.examples && typeof src.examples === 'object' ? src.examples : {};
+    const casual =
+      String(rawExamples.casual || src.exampleCasual || '').trim() ||
+      `I use "${expression}" all the time when talking with friends.`;
+    const textbook =
+      String(rawExamples.textbook || src.exampleTextbook || '').trim() || casual;
+    const casualAlt =
+      String(rawExamples.casualAlt || '').trim() || textbook || casual;
+
+    const rawPron =
+      src.pronunciation && typeof src.pronunciation === 'object'
+        ? src.pronunciation
+        : {};
+    const hangul = String(rawPron.hangul || '').trim() || expression;
+    const tip =
+      String(rawPron.tip || '').trim() ||
+      '원어민 TTS(0.75x / 1.0x)와 YouGlish·YouTube 링크로 실제 강세와 연음을 따라 말해 보세요.';
+
+    const rawKeywords = Array.isArray(src.keywords)
+      ? src.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+    const exprLower = expression.toLowerCase();
+    const keywords = Array.from(new Set([exprLower, ...rawKeywords]));
+
+    const no =
+      String(src.no || '').trim() ||
+      `C${String(index + 1).padStart(2, '0')}`;
+
+    const createdAt = parseUpdatedAt(src.createdAt) || Date.now();
+    const id = sanitizeCustomId(src.id, `${createdAt}-${index}`);
+    const sourceUrl = String(src.sourceUrl || '').trim();
+    const sourceQuote = String(src.sourceQuote || '').trim();
+
+    return {
+      id,
+      no,
+      level,
+      expression,
+      ipa: String(src.ipa || '').trim(),
+      meaning,
+      konglish: String(src.konglish || '').trim() || '-',
+      contextTag,
+      contextDesc,
+      prompts: [prompt1, prompt2],
+      examples: {
+        casual,
+        textbook,
+        casualAlt
+      },
+      pronunciation: {
+        hangul,
+        tip
+      },
+      grammarNote:
+        String(src.grammarNote || '').trim() ||
+        `"${expression}"은(는) "${meaning}"의 뜻으로 원어민이 자주 사용하는 표현이에요.`,
+      keywords,
+      sourceUrl,
+      sourceQuote,
+      isTitleEstimated: Boolean(src.isTitleEstimated),
+      isCustom: true,
+      createdBy: String(src.createdBy || raw.createdBy || '익명').trim() || '익명',
+      createdAt
+    };
+  }
+
+  function deduplicateExpressions(list) {
+    const seen = new Set();
+    const result = [];
+    (Array.isArray(list) ? list : []).forEach((item, idx) => {
+      const norm = normalizeSharedExpression(item, idx);
+      if (!norm) return;
+      const key = norm.expression.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(norm);
+    });
+    return result;
+  }
+
+  function getCachedSharedExpressions() {
+    try {
+      const raw = localStorage.getItem(SHARED_EXPRESSIONS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return deduplicateExpressions(parsed);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCachedSharedExpressions(list) {
+    const clean = deduplicateExpressions(list);
+    try {
+      localStorage.setItem(SHARED_EXPRESSIONS_KEY, JSON.stringify(clean));
+    } catch (e) {
+      console.warn('Failed to save shared expressions cache:', e);
+    }
+    return clean;
+  }
+
+  function extractSharedExpressionsPayload(json) {
+    if (Array.isArray(json)) return json;
+    if (!json || typeof json !== 'object') return null;
+    if (json.ok === false || json.error) return null;
+    if (Array.isArray(json.expressions)) return json.expressions;
+    if (Array.isArray(json.data)) return json.data;
+    if (Array.isArray(json.items)) return json.items;
+    if (Array.isArray(json.records)) return json.records;
+    if (Array.isArray(json.rows)) return json.rows;
+    if (json.data && Array.isArray(json.data.expressions)) return json.data.expressions;
+    return null;
+  }
+
+  /**
+   * Fetch all shared expressions from Google Sheet (`expressions` tab) and cache locally.
+   */
+  async function fetchSharedExpressions() {
+    const cached = getCachedSharedExpressions();
+    const url = getWebAppUrl();
+    if (!url) {
+      return { ok: false, source: 'cache', expressions: cached, reason: 'no_url' };
+    }
+
+    try {
+      const sep = url.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${url}${sep}action=expressions&_t=${Date.now()}`,
+        {
+          method: 'GET',
+          redirect: 'follow',
+          cache: 'no-store'
+        }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text) {
+        return { ok: false, source: 'cache', expressions: cached, reason: 'empty_response' };
+      }
+
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { ok: false, source: 'cache', expressions: cached, reason: 'invalid_json' };
+      }
+
+      const remoteRows = extractSharedExpressionsPayload(json);
+      if (!remoteRows) {
+        return { ok: false, source: 'cache', expressions: cached, reason: 'unsupported_format' };
+      }
+
+      const remoteNormalized = deduplicateExpressions(remoteRows);
+      // Preserve very recently added local items (< 2 min) in case GAS propagation is still settling
+      const now = Date.now();
+      const remoteKeys = new Set(remoteNormalized.map((e) => e.expression.toLowerCase()));
+      const recentLocalOnly = cached.filter(
+        (e) =>
+          !remoteKeys.has(e.expression.toLowerCase()) &&
+          now - parseUpdatedAt(e.createdAt) < 120000
+      );
+
+      const merged = saveCachedSharedExpressions([...remoteNormalized, ...recentLocalOnly]);
+      return { ok: true, source: 'cloud', expressions: merged };
+    } catch (err) {
+      return {
+        ok: false,
+        source: 'cache',
+        expressions: cached,
+        error: err.message
+      };
+    }
+  }
+
+  /**
+   * Add a new shared expression to local cache immediately and POST to Google Sheet `expressions` tab.
+   */
+  async function addSharedExpression(exprObj, createdBy) {
+    const safeCreatedBy =
+      String(createdBy || getActiveUser() || '익명').trim() || '익명';
+    const cached = getCachedSharedExpressions();
+
+    const normalized = normalizeSharedExpression(
+      {
+        ...exprObj,
+        isCustom: true,
+        createdBy: safeCreatedBy,
+        createdAt: Date.now()
+      },
+      cached.length
+    );
+
+    if (!normalized) {
+      return { ok: false, error: '유효한 표현 데이터가 아닙니다.' };
+    }
+
+    const updatedCache = saveCachedSharedExpressions([
+      ...cached.filter(
+        (item) => item.expression.toLowerCase() !== normalized.expression.toLowerCase()
+      ),
+      normalized
+    ]);
+
+    const url = getWebAppUrl();
+    if (!url) {
+      return {
+        ok: true,
+        synced: false,
+        expression: normalized,
+        expressions: updatedCache,
+        reason: 'no_url'
+      };
+    }
+
+    try {
+      const body = JSON.stringify({
+        action: 'add_expression',
+        overwrite: Boolean(exprObj && exprObj._overwrite),
+        expressionData: normalized,
+        createdBy: safeCreatedBy
+      });
+
+      await fetch(url, {
+        method: 'POST',
+        mode: 'no-cors',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8'
+        },
+        body
+      });
+
+      setLastSyncAt(Date.now());
+      return {
+        ok: true,
+        synced: true,
+        expression: normalized,
+        expressions: updatedCache
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        synced: false,
+        expression: normalized,
+        expressions: updatedCache,
+        error: err.message
+      };
+    }
+  }
+
+  function parseYouTubeVideoId(rawUrl) {
+    const str = String(rawUrl || '').trim();
+    if (!str) return '';
+    try {
+      const u = new URL(str);
+      const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+      if (host === 'youtu.be') {
+        const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+        return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : '';
+      }
+      if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'music.youtube.com') {
+        const vParam = u.searchParams.get('v');
+        if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+        const parts = u.pathname.split('/').filter(Boolean);
+        if (
+          parts.length >= 2 &&
+          ['shorts', 'embed', 'live', 'v'].includes(parts[0].toLowerCase()) &&
+          /^[a-zA-Z0-9_-]{11}$/.test(parts[1])
+        ) {
+          return parts[1];
+        }
+      }
+    } catch {
+      // Fallback regex if partial URL
+      const m = str.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([a-zA-Z0-9_-]{11})/);
+      if (m) return m[1];
+    }
+    return '';
+  }
+
+  function decodeXmlEntities(str) {
+    return String(str || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function fetchYouTubeOembed(url) {
+    try {
+      const res = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`,
+        { method: 'GET', cache: 'no-store' }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      return {
+        title: String(json.title || '').trim(),
+        author: String(json.author_name || '').trim()
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function fetchYouTubePublicCaptionDirect(videoId) {
+    const endpoints = [
+      `https://video.google.com/timedtext?lang=en&v=${encodeURIComponent(videoId)}`,
+      `https://video.google.com/timedtext?lang=en-US&v=${encodeURIComponent(videoId)}`,
+      `https://video.google.com/timedtext?lang=en-GB&v=${encodeURIComponent(videoId)}`,
+      `https://www.youtube.com/api/timedtext?lang=en&v=${encodeURIComponent(videoId)}`,
+      `https://www.youtube.com/api/timedtext?lang=en&kind=asr&v=${encodeURIComponent(videoId)}`
+    ];
+
+    for (const ep of endpoints) {
+      try {
+        const res = await fetch(ep, { method: 'GET', cache: 'no-store' });
+        if (!res.ok) continue;
+        const body = await res.text();
+        if (!body || (!body.includes('<text') && !body.includes('<p '))) continue;
+        const text = decodeXmlEntities(body);
+        if (text.length >= 60) return text;
+      } catch {
+        // CORS or unavailable
+      }
+    }
+    return '';
+  }
+
+  async function fetchYouTubeTranscriptViaAppsScript(videoId, targetUrl = '') {
+    const webAppUrl = getWebAppUrl();
+    if (!webAppUrl || !videoId) return null;
+
+    const sep = webAppUrl.includes('?') ? '&' : '?';
+    let reqUrl = `${webAppUrl}${sep}action=youtube_transcript&videoId=${encodeURIComponent(videoId)}&_t=${Date.now()}`;
+    if (targetUrl) {
+      reqUrl += `&url=${encodeURIComponent(targetUrl)}`;
+    }
+
+    try {
+      const res = await fetch(reqUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        cache: 'no-store'
+      });
+      if (!res.ok) return null;
+      const raw = await res.text();
+      if (!raw) return null;
+      const json = JSON.parse(raw);
+      if (!json || typeof json !== 'object' || json.ok === false || json.error) {
+        return null;
+      }
+      const text = String(json.transcript || json.text || json.captions || '').trim();
+      const title = String(json.title || '').trim();
+      if (!text) return null;
+      return {
+        text,
+        title,
+        source: 'apps_script_youtube_transcript'
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function fetchUrlViaAppsScript(targetUrl, videoId = '') {
+    const webAppUrl = getWebAppUrl();
+    if (!webAppUrl) return null;
+
+    const sep = webAppUrl.includes('?') ? '&' : '?';
+    let reqUrl = `${webAppUrl}${sep}action=fetch_url&url=${encodeURIComponent(targetUrl)}&_t=${Date.now()}`;
+    if (videoId) {
+      reqUrl += `&videoId=${encodeURIComponent(videoId)}`;
+    }
+
+    try {
+      const res = await fetch(reqUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        cache: 'no-store'
+      });
+      if (!res.ok) return null;
+      const raw = await res.text();
+      if (!raw) return null;
+      const json = JSON.parse(raw);
+      if (!json || typeof json !== 'object' || json.ok === false || json.error) {
+        return null;
+      }
+      const text = String(json.text || json.transcript || json.content || '').trim();
+      const title = String(json.title || '').trim();
+      if (!text && !title) return null;
+      return {
+        text,
+        title,
+        source: 'apps_script_fetch_url'
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fetch transcript or text content from a YouTube URL or general web URL.
+   * Collection chain for YouTube:
+   *   1) Google Apps Script `action=youtube_transcript` (and `action=fetch_url` fallback)
+   *   2) Public YouTube timedtext caption endpoints
+   * Never fabricates text if captions/content cannot be fetched.
+   */
+  async function fetchUrlContent(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) {
+      return {
+        ok: false,
+        stage: 'invalid_url',
+        isYouTube: false,
+        error: 'URL을 입력해 주세요.'
+      };
+    }
+
+    const videoId = parseYouTubeVideoId(url);
+    if (videoId) {
+      // 1) Parallel: oEmbed metadata + Apps Script action=youtube_transcript
+      const [oembed, ytScriptRes] = await Promise.all([
+        fetchYouTubeOembed(url),
+        fetchYouTubeTranscriptViaAppsScript(videoId, url)
+      ]);
+
+      let title = (ytScriptRes && ytScriptRes.title) || (oembed && oembed.title) || '';
+      const author = (oembed && oembed.author) || '';
+
+      if (ytScriptRes && ytScriptRes.text && ytScriptRes.text.length >= 60) {
+        return {
+          ok: true,
+          isYouTube: true,
+          videoId,
+          title,
+          author,
+          text: ytScriptRes.text,
+          source: ytScriptRes.source
+        };
+      }
+
+      // 1b) Secondary Apps Script action=fetch_url (in case only fetch_url is deployed)
+      const fetchUrlRes = await fetchUrlViaAppsScript(url, videoId);
+      if (fetchUrlRes && fetchUrlRes.title && !title) {
+        title = fetchUrlRes.title;
+      }
+      if (fetchUrlRes && fetchUrlRes.text && fetchUrlRes.text.length >= 60) {
+        return {
+          ok: true,
+          isYouTube: true,
+          videoId,
+          title,
+          author,
+          text: fetchUrlRes.text,
+          source: fetchUrlRes.source
+        };
+      }
+
+      // 2) Public timedtext / ASR caption attempt
+      const directCaption = await fetchYouTubePublicCaptionDirect(videoId);
+      if (directCaption && directCaption.length >= 60) {
+        return {
+          ok: true,
+          isYouTube: true,
+          videoId,
+          title,
+          author,
+          text: directCaption,
+          source: 'youtube_timedtext'
+        };
+      }
+
+      return {
+        ok: false,
+        stage: 'transcript_unavailable',
+        isYouTube: true,
+        videoId,
+        title,
+        author,
+        error:
+          "[자막 없음/차단] 유튜브 자동 자막을 직접 가져오지 못했어요. 유튜브 '스크립트 표시'에서 복사해 붙여넣거나, 아래 [제목 기반 추정] 모드를 선택해 주세요."
+      };
+    }
+
+    // General web page URL -> server-side fetch via Apps Script action=fetch_url
+    const gasRes = await fetchUrlViaAppsScript(url, '');
+    if (gasRes && gasRes.text && gasRes.text.length >= 60) {
+      return {
+        ok: true,
+        isYouTube: false,
+        title: gasRes.title || '',
+        text: gasRes.text,
+        source: gasRes.source
+      };
+    }
+
+    return {
+      ok: false,
+      stage: 'webpage_unavailable',
+      isYouTube: false,
+      title: (gasRes && gasRes.title) || '',
+      error:
+        '[본문 수집 차단] 웹페이지 본문을 직접 가져오지 못했어요. 페이지의 영어 본문을 복사해 아래 자막·스크립트 입력란에 붙여넣어 주세요.'
+    };
+  }
+
   window.VloglishStorage = {
     DEFAULT_USER_ID,
     loadState,
@@ -550,6 +1115,13 @@
     saveUser,
     loadUser,
     exportBackupJson,
-    importBackupJson
+    importBackupJson,
+    getCachedSharedExpressions,
+    fetchSharedExpressions,
+    addSharedExpression,
+    normalizeSharedExpression,
+    parseYouTubeVideoId,
+    fetchYouTubeOembed,
+    fetchUrlContent
   };
 })();

@@ -2,12 +2,86 @@
  * Vloglish Daily Studio - Main Application Controller
  */
 (function () {
-  const expressions = window.VLOGLISH_EXPRESSIONS || [];
+  const baseExpressions = window.VLOGLISH_EXPRESSIONS || [];
   const Storage = window.VloglishStorage;
   const TTS = window.VloglishTTS;
   const Evaluator = window.VloglishEvaluator;
   const Review = window.VloglishReview;
   let reviewController = null;
+  let sharedExpressions =
+    Storage && Storage.getCachedSharedExpressions
+      ? Storage.getCachedSharedExpressions()
+      : [];
+
+  function getAllExpressions() {
+    const seen = new Set();
+    const merged = [];
+
+    baseExpressions.forEach((item) => {
+      if (!item || !item.expression) return;
+      const key = String(item.expression).trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      merged.push(item);
+    });
+
+    sharedExpressions.forEach((item) => {
+      if (!item || !item.expression) return;
+      const key = String(item.expression).trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      merged.push(item);
+    });
+
+    return merged;
+  }
+
+  function isSafeHttpUrl(url) {
+    return /^https?:\/\/.+/i.test(String(url || '').trim());
+  }
+
+  function buildExternalLinksHtml(expression, compact = false, sourceUrl = '') {
+    const expr = String(expression || '').trim();
+    const vloglishUrl = `https://vloglish.homes/?q=${encodeURIComponent(expr)}`;
+    const youglishUrl = `https://youglish.com/pronounce/${encodeURIComponent(expr)}/english`;
+    const youtubeUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      `"${expr}" english`
+    )}`;
+    const newsUrl = `https://news.google.com/search?q=${encodeURIComponent(
+      `"${expr}"`
+    )}&hl=en-US&gl=US&ceid=US:en`;
+    const safeSource = isSafeHttpUrl(sourceUrl) ? String(sourceUrl).trim() : '';
+
+    if (compact) {
+      return `
+        <div class="bookmark-ext-links">
+          <a class="ext-link" href="${vloglishUrl}" target="_blank" rel="noopener noreferrer">🎬 Vloglish ↗</a>
+          <a class="ext-link" href="${youglishUrl}" target="_blank" rel="noopener noreferrer">🎧 YouGlish ↗</a>
+          <a class="ext-link" href="${youtubeUrl}" target="_blank" rel="noopener noreferrer">▶️ YouTube ↗</a>
+          <a class="ext-link" href="${newsUrl}" target="_blank" rel="noopener noreferrer">📰 CNN/뉴스 ↗</a>
+          ${
+            safeSource
+              ? `<a class="ext-link" href="${escapeHtml(safeSource)}" target="_blank" rel="noopener noreferrer">🔗 출처 원문 ↗</a>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    return `
+      <div class="external-links">
+        <a class="ext-link" href="${vloglishUrl}" target="_blank" rel="noopener noreferrer">🎬 Vloglish에서 실제 영상 보기 ↗</a>
+        <a class="ext-link" href="${youglishUrl}" target="_blank" rel="noopener noreferrer">🎧 YouGlish에서 발음 검색 ↗</a>
+        <a class="ext-link" href="${youtubeUrl}" target="_blank" rel="noopener noreferrer">▶️ YouTube 실제 사용 검색 ↗</a>
+        <a class="ext-link" href="${newsUrl}" target="_blank" rel="noopener noreferrer">📰 CNN/뉴스 문맥 검색 ↗</a>
+        ${
+          safeSource
+            ? `<a class="ext-link" href="${escapeHtml(safeSource)}" target="_blank" rel="noopener noreferrer">🔗 출처 영상/원문 ↗</a>`
+            : ''
+        }
+      </div>
+    `;
+  }
 
   const state = {
     selectedLevel: 'all', // 'beginner' | 'intermediate' | 'all'
@@ -34,6 +108,83 @@
     levelBtns: document.querySelectorAll('.level-btn'),
     startQuizBtn: document.getElementById('startQuizBtn'),
     practiceBookmarksBtn: document.getElementById('practiceBookmarksBtn'),
+    openAddExprBtn: document.getElementById('openAddExprBtn'),
+    addExprModal: document.getElementById('addExprModal'),
+    closeAddExprBtn: document.getElementById('closeAddExprBtn'),
+    cancelAddExprBtn: document.getElementById('cancelAddExprBtn'),
+    stepPill1: document.getElementById('stepPill1'),
+    stepPill2: document.getElementById('stepPill2'),
+    addExprStep1: document.getElementById('addExprStep1'),
+    addExprStep2: document.getElementById('addExprStep2'),
+    addExprAiStatus: document.getElementById('addExprAiStatus'),
+    addExprApiError: document.getElementById('addExprApiError'),
+    addExprApiErrorText: document.getElementById('addExprApiErrorText'),
+    openFallbackDraftBtn: document.getElementById('openFallbackDraftBtn'),
+    addExprForm: document.getElementById('addExprForm'),
+    addExprWord: document.getElementById('addExprWord'),
+    addExprMeaning: document.getElementById('addExprMeaning'),
+    addExprLevel: document.getElementById('addExprLevel'),
+    addExprTag: document.getElementById('addExprTag'),
+    addExprManualDetails: document.getElementById('addExprManualDetails'),
+    addExprCasual: document.getElementById('addExprCasual'),
+    addExprTextbook: document.getElementById('addExprTextbook'),
+    addExprKonglish: document.getElementById('addExprKonglish'),
+    addExprBookmarkCheck: document.getElementById('addExprBookmarkCheck'),
+    submitAddExprBtn: document.getElementById('submitAddExprBtn'),
+    tagPresetChips: document.querySelectorAll('.tag-preset-chip'),
+    draftSourceBanner: document.getElementById('draftSourceBanner'),
+    draftPreviewCard: document.getElementById('draftPreviewCard'),
+    draftModeBadge: document.getElementById('draftModeBadge'),
+    draftPreviewWord: document.getElementById('draftPreviewWord'),
+    draftEditIpa: document.getElementById('draftEditIpa'),
+    draftEditMeaning: document.getElementById('draftEditMeaning'),
+    draftEditKonglish: document.getElementById('draftEditKonglish'),
+    draftEditLevel: document.getElementById('draftEditLevel'),
+    draftEditTag: document.getElementById('draftEditTag'),
+    draftEditCasual: document.getElementById('draftEditCasual'),
+    draftEditTextbook: document.getElementById('draftEditTextbook'),
+    draftEditPrompt1: document.getElementById('draftEditPrompt1'),
+    draftEditPrompt2: document.getElementById('draftEditPrompt2'),
+    draftEditHangul: document.getElementById('draftEditHangul'),
+    draftEditContextDesc: document.getElementById('draftEditContextDesc'),
+    draftEditPronTip: document.getElementById('draftEditPronTip'),
+    backToStep1Btn: document.getElementById('backToStep1Btn'),
+    regenerateDraftBtn: document.getElementById('regenerateDraftBtn'),
+    confirmSaveDraftBtn: document.getElementById('confirmSaveDraftBtn'),
+    addModeSingleBtn: document.getElementById('addModeSingleBtn'),
+    addModeBatchBtn: document.getElementById('addModeBatchBtn'),
+    addExprSinglePane: document.getElementById('addExprSinglePane'),
+    addExprBatchPane: document.getElementById('addExprBatchPane'),
+    batchStepPill1: document.getElementById('batchStepPill1'),
+    batchStepPill2: document.getElementById('batchStepPill2'),
+    batchExprStep1: document.getElementById('batchExprStep1'),
+    batchExprStep2: document.getElementById('batchExprStep2'),
+    batchExprAiStatus: document.getElementById('batchExprAiStatus'),
+    batchExprError: document.getElementById('batchExprError'),
+    batchExprErrorText: document.getElementById('batchExprErrorText'),
+    batchErrorRetryRow: document.getElementById('batchErrorRetryRow'),
+    retryBatchExtractBtn: document.getElementById('retryBatchExtractBtn'),
+    batchRawErrorDetails: document.getElementById('batchRawErrorDetails'),
+    batchRawErrorPre: document.getElementById('batchRawErrorPre'),
+    batchTitleFallbackBox: document.getElementById('batchTitleFallbackBox'),
+    batchTitleFallbackMeta: document.getElementById('batchTitleFallbackMeta'),
+    runTitleEstimateBtn: document.getElementById('runTitleEstimateBtn'),
+    focusTranscriptBtn: document.getElementById('focusTranscriptBtn'),
+    batchExtractForm: document.getElementById('batchExtractForm'),
+    batchSourceUrl: document.getElementById('batchSourceUrl'),
+    batchTranscriptInput: document.getElementById('batchTranscriptInput'),
+    batchExtractCount: document.getElementById('batchExtractCount'),
+    batchDefaultTag: document.getElementById('batchDefaultTag'),
+    cancelBatchBtn: document.getElementById('cancelBatchBtn'),
+    startBatchExtractBtn: document.getElementById('startBatchExtractBtn'),
+    batchPreviewBanner: document.getElementById('batchPreviewBanner'),
+    batchSelectAllCheck: document.getElementById('batchSelectAllCheck'),
+    batchSelectedCount: document.getElementById('batchSelectedCount'),
+    batchDraftList: document.getElementById('batchDraftList'),
+    batchBookmarkCheck: document.getElementById('batchBookmarkCheck'),
+    batchBackBtn: document.getElementById('batchBackBtn'),
+    batchRegenerateBtn: document.getElementById('batchRegenerateBtn'),
+    confirmBatchSaveBtn: document.getElementById('confirmBatchSaveBtn'),
     quizSection: document.getElementById('quizSection'),
     quizList: document.getElementById('quizList'),
     quizSubtitle: document.getElementById('quizSubtitle'),
@@ -58,6 +209,7 @@
     closeSettingsBtn: document.getElementById('closeSettingsBtn'),
     aiProviderSelect: document.getElementById('aiProviderSelect'),
     aiApiKeyInput: document.getElementById('aiApiKeyInput'),
+    settingsKeyError: document.getElementById('settingsKeyError'),
     gsWebAppUrlInput: document.getElementById('gsWebAppUrlInput'),
     syncSheetBtn: document.getElementById('syncSheetBtn'),
     lastSyncLabel: document.getElementById('lastSyncLabel'),
@@ -77,20 +229,21 @@
       .replace(/'/g, '&#39;');
   }
 
-  function showToast(msg) {
+  function showToast(msg, duration = 2600) {
     el.toast.textContent = msg;
     el.toast.classList.add('show');
     clearTimeout(showToast._timer);
     showToast._timer = setTimeout(() => {
       el.toast.classList.remove('show');
-    }, 2400);
+    }, duration);
   }
 
   function updateHeaderStats() {
     const saved = Storage.loadState();
     const streak = Storage.getEffectiveStreak(saved);
+    const totalCount = getAllExpressions().length;
     el.streakBadge.textContent = `🔥 ${streak}일 연속`;
-    el.completedBadge.textContent = `✅ ${saved.completedIds.length}/${expressions.length} 완료`;
+    el.completedBadge.textContent = `✅ ${saved.completedIds.length}/${totalCount} 완료`;
     el.bookmarkCount.textContent = saved.bookmarks.length;
     el.practiceBookmarksBtn.classList.toggle('hidden', saved.bookmarks.length === 0);
   }
@@ -113,11 +266,11 @@
   }
 
   function pickFiveExpressions(level, customPoolIds) {
-    let pool = expressions;
+    let pool = getAllExpressions();
     if (customPoolIds && customPoolIds.length > 0) {
-      pool = expressions.filter((e) => customPoolIds.includes(e.id));
+      pool = pool.filter((e) => customPoolIds.includes(e.id));
     } else if (level !== 'all') {
-      pool = expressions.filter((e) => e.level === level);
+      pool = pool.filter((e) => e.level === level);
     }
 
     const saved = Storage.loadState();
@@ -192,6 +345,11 @@
                 <span class="no-badge">Q${idx + 1} · NO.${escapeHtml(item.no)}</span>
                 <span class="level-tag">LEVEL · ${levelLabel}</span>
                 <span class="context-tag">#${escapeHtml(item.contextTag)}</span>
+                ${
+                  item.isCustom
+                    ? `<span class="custom-expr-badge" title="등록자: ${escapeHtml(item.createdBy || '익명')}">🌐 공용</span>`
+                    : ''
+                }
               </div>
               <button type="button" class="bookmark-btn ${isBookmarked ? 'active' : ''}" data-bookmark="${item.id}">
                 ${isBookmarked ? '★ 북마크됨' : '☆ 북마크'}
@@ -266,12 +424,16 @@
     el.submitQuizBtn.textContent = 'AI가 문장을 분석 중이에요...';
 
     const saved = Storage.loadState();
-    const { mode, results } = await Evaluator.evaluateQuiz(
+    const { mode, results, fallbackError } = await Evaluator.evaluateQuiz(
       state.currentQuiz,
       state.answers,
       state.promptIndex,
       saved.aiConfig
     );
+
+    if (fallbackError) {
+      showToast(`⚠️ ${fallbackError} (내장 채점으로 대체됨)`, 4200);
+    }
 
     state.results = results;
     state.evalMode = mode;
@@ -299,6 +461,25 @@
     el.quizSection.classList.add('hidden');
     el.feedbackSection.classList.remove('hidden');
     el.feedbackSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function normalizeExampleForCompare(str) {
+    return String(str || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[’‘]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/[—–]/g, '-')
+      .replace(/[^a-z0-9'\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function isDuplicateExample(casual, textbook) {
+    const a = normalizeExampleForCompare(casual);
+    const b = normalizeExampleForCompare(textbook);
+    if (!b) return true;
+    return a === b;
   }
 
   function renderFeedback(avgScore) {
@@ -348,8 +529,13 @@
             : res.status === 'good'
             ? '👍 조금만 다듬어봐요'
             : '📌 다시 확인해요';
-        const vloglishUrl = `https://vloglish.homes/?q=${encodeURIComponent(item.expression)}`;
-        const youglishUrl = `https://youglish.com/pronounce/${encodeURIComponent(item.expression)}/english`;
+        const duplicateExample = isDuplicateExample(
+          res.recommendedCasual,
+          res.recommendedTextbook
+        );
+        const primaryExampleLabel = duplicateExample
+          ? '💬 원어민 추천 예문'
+          : '💬 원어민 추천 ① · 자연스러운 구어체';
 
         return `
           <article class="feedback-card">
@@ -358,6 +544,11 @@
                 <span class="no-badge">Q${idx + 1} · NO.${escapeHtml(item.no)}</span>
                 <span class="status-badge ${res.status}">${statusText} (${res.score}점)</span>
                 <span class="context-tag">#${escapeHtml(item.contextTag)}</span>
+                ${
+                  item.isCustom
+                    ? `<span class="custom-expr-badge" title="등록자: ${escapeHtml(item.createdBy || '익명')}">🌐 공용</span>`
+                    : ''
+                }
               </div>
               <button type="button" class="bookmark-btn ${isBookmarked ? 'active' : ''}" data-fb-bookmark="${item.id}">
                 ${isBookmarked ? '★ 북마크됨' : '☆ 북마크'}
@@ -380,7 +571,7 @@
 
               <div class="sentence-row native">
                 <div class="sentence-content">
-                  <span class="sentence-tag">💬 원어민 추천 ① · 자연스러운 구어체</span>
+                  <span class="sentence-tag">${primaryExampleLabel}</span>
                   <div class="sentence-text">${escapeHtml(res.recommendedCasual)}</div>
                 </div>
                 <div class="tts-controls">
@@ -389,7 +580,10 @@
                 </div>
               </div>
 
-              <div class="sentence-row">
+              ${
+                duplicateExample
+                  ? ''
+                  : `<div class="sentence-row">
                 <div class="sentence-content">
                   <span class="sentence-tag">📘 원어민 추천 ② · 교재 핵심 예문</span>
                   <div class="sentence-text">${escapeHtml(res.recommendedTextbook)}</div>
@@ -398,7 +592,8 @@
                   <button type="button" class="tts-btn" data-tts="${escapeHtml(res.recommendedTextbook)}" data-rate="0.75">🐢 0.75x</button>
                   <button type="button" class="tts-btn" data-tts="${escapeHtml(res.recommendedTextbook)}" data-rate="1.0">🔊 1.0x</button>
                 </div>
-              </div>
+              </div>`
+              }
             </div>
 
             <div class="feedback-panels">
@@ -413,10 +608,12 @@
               </div>
             </div>
 
-            <div class="external-links">
-              <a class="ext-link" href="${vloglishUrl}" target="_blank" rel="noopener noreferrer">🎬 Vloglish에서 실제 영상 보기 ↗</a>
-              <a class="ext-link" href="${youglishUrl}" target="_blank" rel="noopener noreferrer">🎧 YouGlish에서 발음 검색 ↗</a>
-            </div>
+            ${
+              item.sourceQuote
+                ? `<div class="source-quote-note">💬 원문 발화/문맥: “${escapeHtml(item.sourceQuote)}”</div>`
+                : ''
+            }
+            ${buildExternalLinksHtml(item.expression, false, item.sourceUrl)}
           </article>
         `;
       })
@@ -492,24 +689,34 @@
 
     state.results.forEach((res, idx) => {
       const item = state.currentQuiz[idx];
+      const duplicateExample = isDuplicateExample(
+        res.recommendedCasual,
+        res.recommendedTextbook
+      );
+
       raLines.push({
         badge: `${idx + 1}. 핵심 표현`,
         text: `${item.expression}.`,
         isHeading: true
       });
       raLines.push({
-        badge: `Q${idx + 1} · 구어체`,
+        badge: duplicateExample ? `Q${idx + 1} · 추천 예문` : `Q${idx + 1} · 구어체`,
         text: res.recommendedCasual,
         isHeading: false
       });
-      raLines.push({
-        badge: `Q${idx + 1} · 교재 예문`,
-        text: res.recommendedTextbook,
-        isHeading: false
-      });
+
+      if (!duplicateExample) {
+        raLines.push({
+          badge: `Q${idx + 1} · 교재 예문`,
+          text: res.recommendedTextbook,
+          isHeading: false
+        });
+      }
 
       copyBlocks.push(
-        `[${idx + 1}. ${item.expression} (${item.meaning})]\n- ${res.recommendedCasual}\n- ${res.recommendedTextbook}`
+        duplicateExample
+          ? `[${idx + 1}. ${item.expression} (${item.meaning})]\n- ${res.recommendedCasual}`
+          : `[${idx + 1}. ${item.expression} (${item.meaning})]\n- ${res.recommendedCasual}\n- ${res.recommendedTextbook}`
       );
     });
 
@@ -642,11 +849,11 @@
       reviewController = Review.createController({
         Storage,
         TTS,
-        getExpressions: () => expressions,
+        getExpressions: () => getAllExpressions(),
         getVoiceURI: () => (el.raVoiceSelect ? el.raVoiceSelect.value : ''),
         onStatsChange: () => {
           updateHeaderStats();
-          updateLastSyncLabel();
+          updateSyncTimeLabel();
         },
         showToast,
         onCloseModal: () => {
@@ -668,7 +875,7 @@
     }
 
     const saved = Storage.loadState();
-    const bookmarkedItems = expressions.filter((e) => saved.bookmarks.includes(e.id));
+    const bookmarkedItems = getAllExpressions().filter((e) => saved.bookmarks.includes(e.id));
 
     if (!bookmarkedItems.length) {
       el.bookmarksBody.innerHTML =
@@ -690,6 +897,7 @@
                 <button type="button" class="tts-btn" data-bm-tts="${escapeHtml(speakText)}" data-rate="0.75">🐢 0.75x</button>
                 <button type="button" class="tts-btn" data-bm-tts="${escapeHtml(speakText)}" data-rate="1.0">🔊 1.0x</button>
               </div>
+              ${buildExternalLinksHtml(item.expression, true, item.sourceUrl)}
             </div>
             <button type="button" class="bookmark-btn active" data-modal-unbookmark="${item.id}">해제</button>
           </div>
@@ -722,14 +930,1246 @@
     el.bookmarksModal.classList.add('open');
   }
 
+  function hideSettingsKeyError() {
+    if (!el.settingsKeyError) return;
+    el.settingsKeyError.textContent = '';
+    el.settingsKeyError.classList.add('hidden');
+  }
+
+  function showSettingsKeyError(msg) {
+    if (!el.settingsKeyError) return;
+    el.settingsKeyError.textContent = msg;
+    el.settingsKeyError.classList.remove('hidden');
+  }
+
   function openSettingsModal() {
     const saved = Storage.loadState();
     el.aiProviderSelect.value = saved.aiConfig.provider || 'builtin';
     el.aiApiKeyInput.value = saved.aiConfig.apiKey || '';
+    hideSettingsKeyError();
     if (el.gsWebAppUrlInput) {
       el.gsWebAppUrlInput.value = Storage.getWebAppUrl();
     }
     el.settingsModal.classList.add('open');
+  }
+
+  let pendingDraftInput = null;
+  let pendingDraftResult = null;
+  let pendingOverwriteItem = null;
+  let addModalMode = 'single'; // 'single' | 'batch'
+  let batchLastParams = null;
+  let batchRetryParams = null;
+  let batchDraftItems = [];
+  let pendingTitleFallbackMeta = null;
+
+  function hideBatchError() {
+    if (!el.batchExprError) return;
+    el.batchExprError.classList.add('hidden');
+    if (el.batchExprErrorText) el.batchExprErrorText.textContent = '';
+    if (el.batchErrorRetryRow) el.batchErrorRetryRow.classList.add('hidden');
+    if (el.batchRawErrorDetails) {
+      el.batchRawErrorDetails.classList.add('hidden');
+      el.batchRawErrorDetails.open = false;
+    }
+    if (el.batchRawErrorPre) el.batchRawErrorPre.textContent = '';
+    if (el.batchTitleFallbackBox) el.batchTitleFallbackBox.classList.add('hidden');
+    if (el.batchTitleFallbackMeta) el.batchTitleFallbackMeta.textContent = '';
+    pendingTitleFallbackMeta = null;
+  }
+
+  function showBatchError(msg, titleFallback = null, { canRetry = false, rawSnippet = '' } = {}) {
+    if (!el.batchExprError) return;
+    if (el.batchExprErrorText) el.batchExprErrorText.textContent = msg;
+    el.batchExprError.classList.remove('hidden');
+
+    if (el.batchErrorRetryRow) {
+      el.batchErrorRetryRow.classList.toggle('hidden', !canRetry);
+    }
+
+    if (el.batchRawErrorDetails && el.batchRawErrorPre) {
+      const snippet = String(rawSnippet || '').trim();
+      if (snippet) {
+        el.batchRawErrorPre.textContent = snippet;
+        el.batchRawErrorDetails.classList.remove('hidden');
+        el.batchRawErrorDetails.open = false;
+      } else {
+        el.batchRawErrorPre.textContent = '';
+        el.batchRawErrorDetails.classList.add('hidden');
+      }
+    }
+
+    if (titleFallback && titleFallback.title && el.batchTitleFallbackBox) {
+      pendingTitleFallbackMeta = titleFallback;
+      if (el.batchTitleFallbackMeta) {
+        const authorPart = titleFallback.author ? ` · ${titleFallback.author}` : '';
+        el.batchTitleFallbackMeta.textContent = `📺 감지된 영상: "${titleFallback.title}"${authorPart}`;
+      }
+      el.batchTitleFallbackBox.classList.remove('hidden');
+    } else if (el.batchTitleFallbackBox) {
+      pendingTitleFallbackMeta = null;
+      el.batchTitleFallbackBox.classList.add('hidden');
+    }
+  }
+
+  function setBatchStep(stepNum) {
+    const isStep2 = stepNum === 2;
+    if (el.batchExprStep1) el.batchExprStep1.classList.toggle('hidden', isStep2);
+    if (el.batchExprStep2) el.batchExprStep2.classList.toggle('hidden', !isStep2);
+    if (el.batchStepPill1) {
+      el.batchStepPill1.classList.toggle('active', !isStep2);
+      el.batchStepPill1.classList.toggle('done', isStep2);
+    }
+    if (el.batchStepPill2) {
+      el.batchStepPill2.classList.toggle('active', isStep2);
+      el.batchStepPill2.classList.remove('done');
+    }
+    const modalCard = el.addExprModal && el.addExprModal.querySelector('.modal-card');
+    if (modalCard) modalCard.scrollTop = 0;
+  }
+
+  function renderBatchStep1Banner() {
+    if (!el.batchExprAiStatus) return;
+    const saved = Storage.loadState();
+    const validation =
+      Evaluator && Evaluator.validateAiConfig
+        ? Evaluator.validateAiConfig(saved.aiConfig)
+        : { valid: true, provider: 'builtin', apiKey: '' };
+
+    el.batchExprAiStatus.classList.remove('ai-active', 'ai-error');
+
+    if (validation.apiKey && (validation.provider === 'gemini' || validation.provider === 'openai')) {
+      const aiName =
+        validation.provider === 'gemini'
+          ? 'Google Gemini (키 기반 자동 모델 선택)'
+          : 'OpenAI';
+      el.batchExprAiStatus.classList.add('ai-active');
+      el.batchExprAiStatus.textContent = `🤖 ${aiName} 연결됨 · 영상 자막 또는 영문 본문에서 실제 원어민 숙어·구동사를 자동 추출해 체크리스트로 보여드려요.`;
+      return;
+    }
+
+    el.batchExprAiStatus.classList.add('ai-error');
+    el.batchExprAiStatus.textContent =
+      '⚠️ 링크/스크립트 일괄 추출에는 Gemini 또는 OpenAI API 키가 필요합니다. 상단 ⚙️ 설정에서 API 키를 먼저 입력해 주세요.';
+  }
+
+  function setAddExprMode(mode) {
+    addModalMode = mode === 'batch' ? 'batch' : 'single';
+    const isBatch = addModalMode === 'batch';
+    if (el.addExprSinglePane) el.addExprSinglePane.classList.toggle('hidden', isBatch);
+    if (el.addExprBatchPane) el.addExprBatchPane.classList.toggle('hidden', !isBatch);
+    if (el.addModeSingleBtn) el.addModeSingleBtn.classList.toggle('active', !isBatch);
+    if (el.addModeBatchBtn) el.addModeBatchBtn.classList.toggle('active', isBatch);
+
+    if (isBatch) {
+      renderBatchStep1Banner();
+    } else {
+      renderAddExprStep1Banner();
+    }
+  }
+
+  function hideAddExprApiError() {
+    if (!el.addExprApiError) return;
+    el.addExprApiError.classList.add('hidden');
+    if (el.addExprApiErrorText) el.addExprApiErrorText.textContent = '';
+  }
+
+  function showAddExprApiError(msg) {
+    if (!el.addExprApiError) return;
+    if (el.addExprApiErrorText) el.addExprApiErrorText.textContent = msg;
+    el.addExprApiError.classList.remove('hidden');
+  }
+
+  function updateTagPresetActive(val) {
+    if (!el.tagPresetChips) return;
+    const trimmed = String(val || '').trim();
+    el.tagPresetChips.forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.tagPreset === trimmed);
+    });
+  }
+
+  function setAddExprStep(stepNum) {
+    const isStep2 = stepNum === 2;
+    if (el.addExprStep1) el.addExprStep1.classList.toggle('hidden', isStep2);
+    if (el.addExprStep2) el.addExprStep2.classList.toggle('hidden', !isStep2);
+
+    if (el.stepPill1) {
+      el.stepPill1.classList.toggle('active', !isStep2);
+      el.stepPill1.classList.toggle('done', isStep2);
+    }
+    if (el.stepPill2) {
+      el.stepPill2.classList.toggle('active', isStep2);
+      el.stepPill2.classList.remove('done');
+    }
+
+    const modalCard = el.addExprModal && el.addExprModal.querySelector('.modal-card');
+    if (modalCard) modalCard.scrollTop = 0;
+  }
+
+  function renderAddExprStep1Banner() {
+    if (!el.addExprAiStatus) return;
+    const saved = Storage.loadState();
+    const validation =
+      Evaluator && Evaluator.validateAiConfig
+        ? Evaluator.validateAiConfig(saved.aiConfig)
+        : { valid: true, provider: 'builtin', apiKey: '' };
+
+    el.addExprAiStatus.classList.remove('ai-active', 'ai-error');
+
+    if (validation.apiKey && (validation.provider === 'gemini' || validation.provider === 'openai')) {
+      const aiName =
+        validation.provider === 'gemini'
+          ? 'Google Gemini (키 기반 자동 모델 선택)'
+          : 'OpenAI';
+      el.addExprAiStatus.classList.add('ai-active');
+      el.addExprAiStatus.textContent = `🤖 ${aiName} 연결됨 · [✨ 초안 생성]으로 실제 원어민 예문 초안을 먼저 확인·수정한 뒤 저장합니다. (기존 공용 표현을 입력하면 AI로 다시 생성해 덮어쓸 수 있어요.)`;
+      if (el.addExprManualDetails) el.addExprManualDetails.open = false;
+      return;
+    }
+
+    if (!validation.valid) {
+      el.addExprAiStatus.classList.add('ai-error');
+      el.addExprAiStatus.textContent = `⚠️ ${validation.message}`;
+      if (el.addExprManualDetails) el.addExprManualDetails.open = true;
+      return;
+    }
+
+    el.addExprAiStatus.textContent =
+      '🧩 API 키 미설정 (폴백 템플릿 모드) · 키가 비어 있을 때만 기본 템플릿을 사용합니다. (⚙️ 설정에서 Gemini/OpenAI 키 입력 시 AI 자동 생성)';
+    if (el.addExprManualDetails) el.addExprManualDetails.open = true;
+  }
+
+  function openAddExprModal() {
+    if (!el.addExprModal) return;
+    pendingDraftInput = null;
+    pendingDraftResult = null;
+    pendingOverwriteItem = null;
+    batchLastParams = null;
+    batchDraftItems = [];
+    hideAddExprApiError();
+    hideBatchError();
+    if (el.addExprForm) el.addExprForm.reset();
+    if (el.batchExtractForm) el.batchExtractForm.reset();
+    if (el.addExprLevel) el.addExprLevel.value = 'intermediate';
+    if (el.addExprTag) el.addExprTag.value = '일상';
+    if (el.addExprBookmarkCheck) el.addExprBookmarkCheck.checked = false;
+    if (el.batchExtractCount) el.batchExtractCount.value = '6';
+    if (el.batchDefaultTag) el.batchDefaultTag.value = '유튜브';
+    if (el.batchBookmarkCheck) el.batchBookmarkCheck.checked = false;
+    updateTagPresetActive('일상');
+    renderAddExprStep1Banner();
+    renderBatchStep1Banner();
+    setAddExprStep(1);
+    setBatchStep(1);
+    setAddExprMode('single');
+
+    el.addExprModal.classList.add('open');
+    if (el.addExprWord) {
+      setTimeout(() => el.addExprWord.focus(), 40);
+    }
+  }
+
+  function closeAddExprModal() {
+    if (el.addExprModal) el.addExprModal.classList.remove('open');
+  }
+
+  function populateDraftPreview(genResult) {
+    const d = genResult.data;
+    if (el.draftPreviewWord) el.draftPreviewWord.textContent = d.expression || '';
+    if (el.draftEditIpa) el.draftEditIpa.value = d.ipa || '';
+    if (el.draftEditMeaning) el.draftEditMeaning.value = d.meaning || '';
+    if (el.draftEditKonglish) el.draftEditKonglish.value = d.konglish || '';
+    if (el.draftEditLevel) {
+      el.draftEditLevel.value = d.level === 'beginner' ? 'beginner' : 'intermediate';
+    }
+    if (el.draftEditTag) el.draftEditTag.value = d.contextTag || '일상';
+    if (el.draftEditCasual) el.draftEditCasual.value = (d.examples && d.examples.casual) || '';
+    if (el.draftEditTextbook) {
+      el.draftEditTextbook.value = (d.examples && d.examples.textbook) || '';
+    }
+    if (el.draftEditPrompt1) el.draftEditPrompt1.value = (d.prompts && d.prompts[0]) || '';
+    if (el.draftEditPrompt2) el.draftEditPrompt2.value = (d.prompts && d.prompts[1]) || '';
+    if (el.draftEditHangul) {
+      el.draftEditHangul.value = (d.pronunciation && d.pronunciation.hangul) || '';
+    }
+    if (el.draftEditPronTip) {
+      el.draftEditPronTip.value = (d.pronunciation && d.pronunciation.tip) || '';
+    }
+    if (el.draftEditContextDesc) el.draftEditContextDesc.value = d.contextDesc || '';
+
+    if (el.draftSourceBanner) {
+      el.draftSourceBanner.classList.remove('is-ai', 'is-fallback', 'is-error');
+    }
+    if (el.draftModeBadge) {
+      el.draftModeBadge.classList.remove('is-ai', 'is-fallback', 'is-error');
+    }
+    if (el.draftPreviewCard) {
+      el.draftPreviewCard.classList.remove('is-fallback-card', 'is-error-card');
+    }
+
+    const overwriteNotice = pendingOverwriteItem
+      ? ` · ♻️ 기존 공용 DB 표현(${pendingOverwriteItem.no}) 덮어쓰기 모드`
+      : '';
+
+    if (el.confirmSaveDraftBtn) {
+      el.confirmSaveDraftBtn.textContent = pendingOverwriteItem
+        ? '✅ 이상 없음 · 기존 공용 DB 덮어쓰기'
+        : '✅ 이상 없음 · DB에 저장';
+    }
+
+    if (genResult.mode === 'gemini' || genResult.mode === 'openai') {
+      const aiName = genResult.mode === 'gemini' ? 'Google Gemini' : 'OpenAI';
+      const modelInfo = genResult.model ? ` (${genResult.model})` : '';
+      if (el.draftSourceBanner) {
+        el.draftSourceBanner.classList.add('is-ai');
+        el.draftSourceBanner.textContent = `🤖 ${aiName}${modelInfo} AI가 생성한 초안입니다${overwriteNotice}. 내용을 확인·수정한 뒤 저장 버튼을 눌러 주세요.`;
+      }
+      if (el.draftModeBadge) {
+        el.draftModeBadge.classList.add('is-ai');
+        el.draftModeBadge.textContent = `🤖 ${aiName}${modelInfo}`;
+      }
+      return;
+    }
+
+    // Fallback (only when API key is empty OR user explicitly clicked manual fallback button)
+    const fallbackReasonText =
+      genResult.fallbackType === 'manual_fallback'
+        ? '✍️ 직접 입력/폴백 템플릿 초안입니다(AI 미사용)'
+        : '🧩 API 키가 비어 있어 기본 폴백 템플릿으로 생성된 초안입니다(AI 미사용)';
+    if (el.draftSourceBanner) {
+      el.draftSourceBanner.classList.add('is-fallback');
+      el.draftSourceBanner.textContent = `${fallbackReasonText}${overwriteNotice}. 뜻·예문·프롬프트를 직접 수정한 뒤 저장하세요.`;
+    }
+    if (el.draftModeBadge) {
+      el.draftModeBadge.classList.add('is-fallback');
+      el.draftModeBadge.textContent = '🧩 폴백 템플릿 (직접 수정)';
+    }
+    if (el.draftPreviewCard) el.draftPreviewCard.classList.add('is-fallback-card');
+  }
+
+  async function runDraftGeneration(input, { forceFallback = false, fromStep2 = false } = {}) {
+    hideAddExprApiError();
+    const saved = Storage.loadState();
+    const hasApiKey = Boolean(
+      Evaluator && Evaluator.cleanApiKey
+        ? Evaluator.cleanApiKey(saved.aiConfig && saved.aiConfig.apiKey)
+        : (saved.aiConfig && saved.aiConfig.apiKey || '').trim()
+    );
+    const willCallAi = !forceFallback && hasApiKey;
+
+    if (el.submitAddExprBtn) {
+      el.submitAddExprBtn.disabled = true;
+      el.submitAddExprBtn.textContent = willCallAi
+        ? '🤖 AI 초안 생성 중...'
+        : '🧩 초안 생성 중...';
+    }
+    if (el.regenerateDraftBtn) {
+      el.regenerateDraftBtn.disabled = true;
+      el.regenerateDraftBtn.textContent = '⏳ AI 생성 중...';
+    }
+    if (el.confirmSaveDraftBtn) {
+      el.confirmSaveDraftBtn.disabled = true;
+    }
+
+    pendingDraftInput = { ...input };
+
+    try {
+      const genResult = await Evaluator.generateExpressionData(input, saved.aiConfig, {
+        forceFallback
+      });
+      pendingDraftResult = genResult;
+
+      populateDraftPreview(genResult);
+      setAddExprStep(2);
+
+      if (genResult.mode === 'gemini' || genResult.mode === 'openai') {
+        showToast(
+          `✨ ${genResult.model || 'AI'} 초안이 생성되었어요! 확인 후 [DB에 저장]을 눌러 주세요.`
+        );
+      } else {
+        showToast('🧩 기본 폴백 초안을 열었어요. 뜻과 예문을 수정한 뒤 저장해 주세요.');
+      }
+    } catch (err) {
+      // Strict No-Silent-Fallback: expose HTTP status & error body directly!
+      const errMsg = err && err.message ? err.message : 'AI 초안 생성 중 오류가 발생했습니다.';
+      showToast(errMsg, 5500);
+
+      if (fromStep2 && el.draftSourceBanner) {
+        el.draftSourceBanner.classList.remove('is-ai', 'is-fallback');
+        el.draftSourceBanner.classList.add('is-error');
+        el.draftSourceBanner.textContent = `❌ ${errMsg}`;
+        if (el.draftModeBadge) {
+          el.draftModeBadge.classList.remove('is-ai', 'is-fallback');
+          el.draftModeBadge.classList.add('is-error');
+          el.draftModeBadge.textContent = err.httpStatus
+            ? `⚠️ AI 오류 (${err.httpStatus})`
+            : '⚠️ AI 오류';
+        }
+        if (el.draftPreviewCard) el.draftPreviewCard.classList.add('is-error-card');
+      } else {
+        showAddExprApiError(`❌ ${errMsg}`);
+      }
+    } finally {
+      if (el.submitAddExprBtn) {
+        el.submitAddExprBtn.disabled = false;
+        el.submitAddExprBtn.textContent = '✨ 초안 생성';
+      }
+      if (el.regenerateDraftBtn) {
+        el.regenerateDraftBtn.disabled = false;
+        el.regenerateDraftBtn.textContent = '🔄 AI로 다시 생성';
+      }
+      if (el.confirmSaveDraftBtn) {
+        el.confirmSaveDraftBtn.disabled = false;
+      }
+    }
+  }
+
+  async function handleGenerateDraftSubmit(e) {
+    e.preventDefault();
+    const word = String(el.addExprWord ? el.addExprWord.value : '').trim();
+    if (!word) {
+      showToast('단어 또는 숙어를 입력해 주세요.');
+      if (el.addExprWord) el.addExprWord.focus();
+      return;
+    }
+
+    const lowerWord = word.toLowerCase();
+    const existsInBase = baseExpressions.some(
+      (item) => String(item.expression || '').trim().toLowerCase() === lowerWord
+    );
+    if (existsInBase) {
+      showToast(`"${word}" 표현은 기본 60개 학습 목록에 이미 있어요!`);
+      if (el.addExprWord) el.addExprWord.focus();
+      return;
+    }
+
+    const existingCustom = sharedExpressions.find(
+      (item) => String(item.expression || '').trim().toLowerCase() === lowerWord
+    );
+    pendingOverwriteItem = existingCustom || null;
+    if (pendingOverwriteItem) {
+      showToast(`♻️ 기존 공용 표현 "${word}"을(를) 새 초안으로 덮어쓸 수 있어요.`);
+    }
+
+    const input = {
+      expression: word,
+      meaning: String(el.addExprMeaning ? el.addExprMeaning.value : '').trim(),
+      level: el.addExprLevel && el.addExprLevel.value === 'beginner' ? 'beginner' : 'intermediate',
+      contextTag: String(el.addExprTag ? el.addExprTag.value : '').trim() || '일상',
+      casualExample: String(el.addExprCasual ? el.addExprCasual.value : '').trim(),
+      textbookExample: String(el.addExprTextbook ? el.addExprTextbook.value : '').trim(),
+      konglish: String(el.addExprKonglish ? el.addExprKonglish.value : '').trim()
+    };
+
+    await runDraftGeneration(input, { forceFallback: false, fromStep2: false });
+  }
+
+  async function handleRegenerateDraft() {
+    if (!pendingDraftInput) return;
+    const nextInput = {
+      ...pendingDraftInput,
+      level: el.draftEditLevel && el.draftEditLevel.value === 'beginner' ? 'beginner' : 'intermediate',
+      contextTag: String(el.draftEditTag ? el.draftEditTag.value : '').trim() || pendingDraftInput.contextTag
+    };
+    await runDraftGeneration(nextInput, { forceFallback: false, fromStep2: true });
+  }
+
+  async function handleConfirmSaveDraft() {
+    if (!pendingDraftResult || !pendingDraftResult.data) return;
+
+    const baseData = pendingDraftResult.data;
+    const expression = String(baseData.expression || '').trim();
+    const meaning = String(el.draftEditMeaning ? el.draftEditMeaning.value : '').trim();
+    if (!expression) {
+      showToast('표현을 확인할 수 없어요. 다시 시도해 주세요.');
+      return;
+    }
+    if (!meaning) {
+      showToast('뜻을 입력해 주세요.');
+      if (el.draftEditMeaning) el.draftEditMeaning.focus();
+      return;
+    }
+
+    const lowerExpr = expression.toLowerCase();
+    const existsInBase = baseExpressions.some(
+      (item) => String(item.expression || '').trim().toLowerCase() === lowerExpr
+    );
+    if (existsInBase) {
+      showToast(`"${expression}" 표현은 기본 목록에 이미 있어요!`);
+      return;
+    }
+
+    const existingCustom =
+      pendingOverwriteItem ||
+      sharedExpressions.find(
+        (item) => String(item.expression || '').trim().toLowerCase() === lowerExpr
+      );
+
+    const level =
+      el.draftEditLevel && el.draftEditLevel.value === 'beginner' ? 'beginner' : 'intermediate';
+    const contextTag = String(el.draftEditTag ? el.draftEditTag.value : '').trim() || '일상';
+    const ipa = String(el.draftEditIpa ? el.draftEditIpa.value : '').trim();
+    const konglish = String(el.draftEditKonglish ? el.draftEditKonglish.value : '').trim() || '-';
+    const casual =
+      String(el.draftEditCasual ? el.draftEditCasual.value : '').trim() ||
+      (baseData.examples && baseData.examples.casual) ||
+      `I often use "${expression}" in daily conversations.`;
+    const textbook =
+      String(el.draftEditTextbook ? el.draftEditTextbook.value : '').trim() || casual;
+    const prompt1 =
+      String(el.draftEditPrompt1 ? el.draftEditPrompt1.value : '').trim() ||
+      (baseData.prompts && baseData.prompts[0]) ||
+      `${contextTag} 상황에서 "${meaning}"의 뜻으로 말해보세요.`;
+    const prompt2 =
+      String(el.draftEditPrompt2 ? el.draftEditPrompt2.value : '').trim() ||
+      (baseData.prompts && baseData.prompts[1]) ||
+      prompt1;
+    const hangul =
+      String(el.draftEditHangul ? el.draftEditHangul.value : '').trim() || expression;
+    const pronTip =
+      String(el.draftEditPronTip ? el.draftEditPronTip.value : '').trim() ||
+      (baseData.pronunciation && baseData.pronunciation.tip) ||
+      '원어민 TTS와 YouGlish 링크로 강세와 연음을 따라 말해 보세요.';
+    const contextDesc =
+      String(el.draftEditContextDesc ? el.draftEditContextDesc.value : '').trim() ||
+      `${contextTag} 상황에서 자주 쓰이는 실전 표현이에요.`;
+    const shouldBookmark = Boolean(el.addExprBookmarkCheck && el.addExprBookmarkCheck.checked);
+
+    if (el.confirmSaveDraftBtn) {
+      el.confirmSaveDraftBtn.disabled = true;
+      el.confirmSaveDraftBtn.textContent = '☁️ DB에 저장 중...';
+    }
+    if (el.regenerateDraftBtn) el.regenerateDraftBtn.disabled = true;
+    if (el.backToStep1Btn) el.backToStep1Btn.disabled = true;
+
+    try {
+      const createdBy = Storage.getActiveUser() || '익명';
+      const customId = existingCustom
+        ? existingCustom.id
+        : `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const customNo = existingCustom
+        ? existingCustom.no
+        : `C${String(sharedExpressions.length + 1).padStart(2, '0')}`;
+      const mergedKeywords = Array.from(
+        new Set([
+          expression.toLowerCase(),
+          ...(Array.isArray(baseData.keywords) ? baseData.keywords : [])
+        ])
+      ).filter(Boolean);
+
+      const exprObj = {
+        id: customId,
+        no: customNo,
+        level,
+        expression,
+        ipa,
+        meaning,
+        konglish,
+        contextTag,
+        contextDesc,
+        prompts: [prompt1, prompt2],
+        examples: {
+          casual,
+          textbook,
+          casualAlt: (baseData.examples && baseData.examples.casualAlt) || textbook || casual
+        },
+        pronunciation: {
+          hangul,
+          tip: pronTip
+        },
+        grammarNote:
+          baseData.grammarNote ||
+          `"${expression}"은(는) "${meaning}"의 뜻으로 원어민이 자주 사용하는 표현입니다.`,
+        keywords: mergedKeywords,
+        isCustom: true,
+        createdBy,
+        _overwrite: Boolean(existingCustom)
+      };
+
+      const addRes = await Storage.addSharedExpression(exprObj, createdBy);
+      if (!addRes.ok) {
+        showToast(`DB 저장 실패: ${addRes.error || '알 수 없는 오류'}`, 4000);
+        return;
+      }
+
+      sharedExpressions = addRes.expressions || Storage.getCachedSharedExpressions();
+
+      if (shouldBookmark && addRes.expression && addRes.expression.id) {
+        Storage.toggleBookmark(addRes.expression.id, true);
+      }
+
+      updateHeaderStats();
+      updateSyncTimeLabel();
+      if (el.bookmarksModal && el.bookmarksModal.classList.contains('open')) {
+        openBookmarksModal();
+      }
+      pendingDraftInput = null;
+      pendingDraftResult = null;
+      pendingOverwriteItem = null;
+      closeAddExprModal();
+
+      const totalCount = getAllExpressions().length;
+      if (!addRes.synced) {
+        showToast(
+          `💾 "${addRes.expression.expression}" 로컬 캐시에 저장 완료 (오프라인 · 총 ${totalCount}개)`
+        );
+      } else if (existingCustom) {
+        showToast(
+          `♻️ "${addRes.expression.expression}" 공용 DB 덮어쓰기 완료! (총 ${totalCount}개 표현)`
+        );
+      } else {
+        showToast(
+          `✅ "${addRes.expression.expression}" 공용 DB 저장 완료! (총 ${totalCount}개 표현)`
+        );
+      }
+    } finally {
+      if (el.confirmSaveDraftBtn) {
+        el.confirmSaveDraftBtn.disabled = false;
+        el.confirmSaveDraftBtn.textContent = '✅ 이상 없음 · DB에 저장';
+      }
+      if (el.regenerateDraftBtn) el.regenerateDraftBtn.disabled = false;
+      if (el.backToStep1Btn) el.backToStep1Btn.disabled = false;
+    }
+  }
+
+  function updateBatchSelectedCounter() {
+    const total = batchDraftItems.length;
+    const selected = batchDraftItems.filter((item) => item._checked).length;
+    if (el.batchSelectedCount) {
+      el.batchSelectedCount.textContent = `${selected} / ${total}개 선택됨`;
+    }
+    if (el.batchSelectAllCheck) {
+      el.batchSelectAllCheck.checked = total > 0 && selected === total;
+      el.batchSelectAllCheck.indeterminate = selected > 0 && selected < total;
+    }
+    if (el.confirmBatchSaveBtn) {
+      el.confirmBatchSaveBtn.disabled = selected === 0;
+      el.confirmBatchSaveBtn.textContent =
+        selected > 0
+          ? `✅ 선택한 표현 ${selected}개 DB에 일괄 저장`
+          : '✅ 선택한 표현 DB에 일괄 저장';
+    }
+  }
+
+  function getExpressionDuplicateStatus(exprText) {
+    const lower = String(exprText || '').trim().toLowerCase();
+    if (!lower) return 'none';
+    if (
+      baseExpressions.some(
+        (b) => String(b.expression || '').trim().toLowerCase() === lower
+      )
+    ) {
+      return 'base';
+    }
+    if (
+      sharedExpressions.some(
+        (s) => String(s.expression || '').trim().toLowerCase() === lower
+      )
+    ) {
+      return 'custom';
+    }
+    return 'none';
+  }
+
+  function renderBatchDraftList() {
+    if (!el.batchDraftList) return;
+    if (!batchDraftItems.length) {
+      el.batchDraftList.innerHTML =
+        '<p style="color:var(--muted);font-size:13px;padding:14px 4px;">남아 있는 추출 표현이 없어요. [← 입력 수정] 또는 [🔄 다시 추출]을 눌러 보세요.</p>';
+      updateBatchSelectedCounter();
+      return;
+    }
+
+    el.batchDraftList.innerHTML = batchDraftItems
+      .map((item, idx) => {
+        const dup = getExpressionDuplicateStatus(item.expression);
+        const dupBadge =
+          dup === 'base'
+            ? '<span class="batch-dup-badge is-base">기본 60개에 이미 있음</span>'
+            : dup === 'custom'
+            ? '<span class="batch-dup-badge">♻️ 기존 공용 덮어쓰기</span>'
+            : '';
+        const estimateBadge = item.isTitleEstimated
+          ? '<span class="batch-estimate-badge">[제목 기반 추정]</span>'
+          : '';
+        const safeSource = isSafeHttpUrl(item.sourceUrl) ? item.sourceUrl : '';
+
+        return `
+          <div class="batch-item-card ${item._checked ? '' : 'is-unchecked'}" data-batch-idx="${idx}">
+            <div class="batch-item-head">
+              <div class="batch-item-head-left">
+                <input type="checkbox" class="batch-item-check" data-batch-check="${idx}" ${item._checked ? 'checked' : ''} aria-label="항목 선택" />
+                <span class="batch-item-num">#${idx + 1}</span>
+                ${estimateBadge}
+                ${dupBadge}
+                ${
+                  safeSource
+                    ? `<a class="ext-link" style="padding:2px 7px;font-size:10.5px;" href="${escapeHtml(safeSource)}" target="_blank" rel="noopener noreferrer">🔗 출처 ↗</a>`
+                    : ''
+                }
+              </div>
+              <button type="button" class="batch-remove-btn" data-batch-remove="${idx}">🗑️ 삭제</button>
+            </div>
+
+            ${
+              item.sourceQuote
+                ? `<div class="batch-source-quote">💬 원문: “${escapeHtml(item.sourceQuote)}”</div>`
+                : ''
+            }
+
+            <div class="batch-fields-grid">
+              <input type="text" class="batch-mini-input" data-batch-field="expression" data-idx="${idx}" value="${escapeHtml(item.expression)}" placeholder="단어/숙어" aria-label="표현" />
+              <input type="text" class="batch-mini-input" data-batch-field="meaning" data-idx="${idx}" value="${escapeHtml(item.meaning)}" placeholder="한국어 뜻" aria-label="뜻" />
+            </div>
+
+            <div class="batch-fields-grid compact">
+              <select class="batch-mini-select" data-batch-field="level" data-idx="${idx}" aria-label="난이도">
+                <option value="beginner" ${item.level === 'beginner' ? 'selected' : ''}>기초</option>
+                <option value="intermediate" ${item.level !== 'beginner' ? 'selected' : ''}>중급</option>
+              </select>
+              <input type="text" class="batch-mini-input" data-batch-field="contextTag" data-idx="${idx}" value="${escapeHtml(item.contextTag)}" placeholder="태그 (예: 유튜브, 뉴스/CNN)" aria-label="태그" />
+            </div>
+
+            <input
+              type="text"
+              class="batch-mini-input"
+              data-batch-field="casual"
+              data-idx="${idx}"
+              value="${escapeHtml((item.examples && item.examples.casual) || '')}"
+              placeholder="구어체 예문 (casual)"
+              aria-label="구어체 예문"
+            />
+
+            <div class="batch-item-meta-preview">
+              ${item.ipa ? `<span>${escapeHtml(item.ipa)}</span> · ` : ''}
+              <span>콩글리시: ${escapeHtml(item.konglish || '-')} ❌</span>
+              ${
+                item.pronunciation && item.pronunciation.hangul
+                  ? ` · <span>[${escapeHtml(item.pronunciation.hangul)}]</span>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    el.batchDraftList.querySelectorAll('[data-batch-check]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        const idx = Number(e.target.dataset.batchCheck);
+        if (!batchDraftItems[idx]) return;
+        batchDraftItems[idx]._checked = e.target.checked;
+        const card = el.batchDraftList.querySelector(`[data-batch-idx="${idx}"]`);
+        if (card) card.classList.toggle('is-unchecked', !e.target.checked);
+        updateBatchSelectedCounter();
+      });
+    });
+
+    el.batchDraftList.querySelectorAll('[data-batch-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.batchRemove);
+        batchDraftItems.splice(idx, 1);
+        renderBatchDraftList();
+      });
+    });
+
+    el.batchDraftList.querySelectorAll('[data-batch-field]').forEach((input) => {
+      const eventName = input.tagName === 'SELECT' ? 'change' : 'input';
+      input.addEventListener(eventName, (e) => {
+        const idx = Number(e.target.dataset.idx);
+        const field = e.target.dataset.batchField;
+        const target = batchDraftItems[idx];
+        if (!target) return;
+        if (field === 'casual') {
+          target.examples = { ...(target.examples || {}), casual: e.target.value };
+        } else {
+          target[field] = e.target.value;
+        }
+      });
+    });
+
+    updateBatchSelectedCounter();
+  }
+
+  async function runBatchTitleEstimation(meta, { fromStep2 = false } = {}) {
+    hideBatchError();
+    const saved = Storage.loadState();
+    const apiKey =
+      Evaluator && Evaluator.cleanApiKey
+        ? Evaluator.cleanApiKey(saved.aiConfig && saved.aiConfig.apiKey)
+        : String((saved.aiConfig && saved.aiConfig.apiKey) || '').trim();
+
+    if (!apiKey) {
+      const msg =
+        '제목 기반 추정을 사용하려면 ⚙️ 설정에서 Gemini 또는 OpenAI API 키를 먼저 입력해 주세요.';
+      showBatchError(`⚠️ ${msg}`);
+      showToast(`⚠️ ${msg}`, 4500);
+      return;
+    }
+
+    if (el.runTitleEstimateBtn) {
+      el.runTitleEstimateBtn.disabled = true;
+      el.runTitleEstimateBtn.textContent = '🤖 제목 기반 추정 중...';
+    }
+    if (el.startBatchExtractBtn) {
+      el.startBatchExtractBtn.disabled = true;
+      el.startBatchExtractBtn.textContent = '🤖 제목 기반 추정 중...';
+    }
+    if (el.batchRegenerateBtn) {
+      el.batchRegenerateBtn.disabled = true;
+      el.batchRegenerateBtn.textContent = '⏳ 추정 중...';
+    }
+    if (el.confirmBatchSaveBtn) el.confirmBatchSaveBtn.disabled = true;
+
+    try {
+      const extracted = await Evaluator.extractExpressionsFromTitle(
+        {
+          title: meta.title,
+          author: meta.author || '',
+          count: meta.count || 5,
+          defaultTag: meta.defaultTag || '유튜브',
+          sourceUrl: meta.url || ''
+        },
+        saved.aiConfig
+      );
+
+      batchLastParams = {
+        ...meta,
+        isTitleEstimateMode: true
+      };
+
+      batchDraftItems = extracted.items.map((item) => {
+        const dup = getExpressionDuplicateStatus(item.expression);
+        return {
+          ...item,
+          isTitleEstimated: true,
+          _checked: dup !== 'base'
+        };
+      });
+
+      const aiName = extracted.mode === 'gemini' ? 'Google Gemini' : 'OpenAI';
+      const modelLabel = extracted.model ? ` (${extracted.model})` : '';
+      const recoverPart =
+        extracted.recovered && extracted.recoveryNote ? ` · 🛠️ ${extracted.recoveryNote}` : '';
+      if (el.batchPreviewBanner) {
+        el.batchPreviewBanner.classList.remove('is-ai', 'is-error');
+        el.batchPreviewBanner.classList.add('is-fallback');
+        el.batchPreviewBanner.textContent = `🎬 [제목 기반 추정 모드] ${aiName}${modelLabel} · 자막 대신 영상 제목("${meta.title}") 맥락을 바탕으로 ${batchDraftItems.length}개 표현을 추정했어요${recoverPart}. 실제 자막이 아니므로 확인·수정 후 저장하세요.`;
+      }
+
+      renderBatchDraftList();
+      setBatchStep(2);
+      showToast(`🎬 [제목 기반 추정] ${batchDraftItems.length}개 표현을 생성했어요!`);
+    } catch (err) {
+      const errMsg = err && err.message ? err.message : '제목 기반 추정 중 오류가 발생했습니다.';
+      const rawSnippet = (err && (err.rawSnippet || err.rawBody)) || '';
+      batchRetryParams = { ...meta, isTitleEstimateMode: true };
+      showToast(errMsg, 5500);
+      if (fromStep2 && el.batchPreviewBanner) {
+        el.batchPreviewBanner.classList.remove('is-ai', 'is-fallback');
+        el.batchPreviewBanner.classList.add('is-error');
+        el.batchPreviewBanner.textContent = `❌ ${errMsg}`;
+      } else {
+        showBatchError(`❌ ${errMsg}`, meta, { canRetry: true, rawSnippet });
+      }
+    } finally {
+      if (el.runTitleEstimateBtn) {
+        el.runTitleEstimateBtn.disabled = false;
+        el.runTitleEstimateBtn.textContent = '🎬 제목 기반으로 표현 추정하기';
+      }
+      if (el.startBatchExtractBtn) {
+        el.startBatchExtractBtn.disabled = false;
+        el.startBatchExtractBtn.textContent = '✨ 표현 일괄 추출';
+      }
+      if (el.batchRegenerateBtn) {
+        el.batchRegenerateBtn.disabled = false;
+        el.batchRegenerateBtn.textContent = '🔄 다시 추출';
+      }
+      updateBatchSelectedCounter();
+    }
+  }
+
+  async function runBatchExtraction(params, { fromStep2 = false } = {}) {
+    if (params && params.isTitleEstimateMode) {
+      await runBatchTitleEstimation(params, { fromStep2 });
+      return;
+    }
+
+    hideBatchError();
+    const saved = Storage.loadState();
+    const apiKey =
+      Evaluator && Evaluator.cleanApiKey
+        ? Evaluator.cleanApiKey(saved.aiConfig && saved.aiConfig.apiKey)
+        : String((saved.aiConfig && saved.aiConfig.apiKey) || '').trim();
+
+    if (!apiKey) {
+      const msg =
+        '링크/스크립트 일괄 추출을 사용하려면 ⚙️ 설정에서 Gemini 또는 OpenAI API 키를 먼저 입력해 주세요.';
+      showBatchError(`⚠️ ${msg}`);
+      showToast(`⚠️ ${msg}`, 4500);
+      return;
+    }
+
+    if (el.startBatchExtractBtn) {
+      el.startBatchExtractBtn.disabled = true;
+      el.startBatchExtractBtn.textContent = '🔍 콘텐츠 확인 중...';
+    }
+    if (el.batchRegenerateBtn) {
+      el.batchRegenerateBtn.disabled = true;
+      el.batchRegenerateBtn.textContent = '⏳ 추출 중...';
+    }
+    if (el.confirmBatchSaveBtn) el.confirmBatchSaveBtn.disabled = true;
+
+    try {
+      const rawTranscript = String(params.transcript || '').trim();
+      let textToAnalyze = '';
+      let sourceTitle = String(params.sourceTitle || '').trim();
+      let autoFetchedSource = '';
+      const sourceUrl = String(params.url || '').trim();
+
+      if (rawTranscript) {
+        const lengthCheck = Evaluator.analyzeTranscriptLength(rawTranscript);
+        if (lengthCheck.isTooShort) {
+          showBatchError(`⚠️ [스크립트 길이 부족] ${lengthCheck.shortErrorMessage}`);
+          showToast(
+            '영상 제목이 아닌 전체 영어 대사(스크립트)를 붙여넣어 주세요. (유튜브 영상 설명 > 스크립트 표시)',
+            4800
+          );
+          if (el.batchTranscriptInput) el.batchTranscriptInput.focus();
+          return;
+        }
+        textToAnalyze = lengthCheck.cleaned;
+
+        if (
+          sourceUrl &&
+          !sourceTitle &&
+          Storage.parseYouTubeVideoId &&
+          Storage.parseYouTubeVideoId(sourceUrl)
+        ) {
+          const meta = await Storage.fetchYouTubeOembed(sourceUrl);
+          if (meta && meta.title) sourceTitle = meta.title;
+        }
+      } else if (sourceUrl) {
+        if (el.startBatchExtractBtn) {
+          el.startBatchExtractBtn.textContent = '🌐 유튜브 자막/본문 자동 수집 중...';
+        }
+        const fetched = await Storage.fetchUrlContent(sourceUrl);
+        if (!fetched || !fetched.ok) {
+          const errMsg =
+            (fetched && fetched.error) || '[자막 없음/차단] 링크에서 텍스트를 가져오지 못했어요.';
+          const titleFallback =
+            fetched && fetched.isYouTube && fetched.title
+              ? {
+                  title: fetched.title,
+                  author: fetched.author || '',
+                  url: sourceUrl,
+                  count: params.count,
+                  defaultTag: params.defaultTag
+                }
+              : null;
+
+          showBatchError(`⚠️ ${errMsg}`, titleFallback);
+          showToast(errMsg, 5500);
+          if (!titleFallback && el.batchTranscriptInput) {
+            el.batchTranscriptInput.focus();
+          }
+          return;
+        }
+
+        // Auto-fill textarea so the user can visually inspect the fetched captions/body
+        if (el.batchTranscriptInput && fetched.text) {
+          el.batchTranscriptInput.value = fetched.text;
+        }
+
+        const fetchedCheck = Evaluator.analyzeTranscriptLength(fetched.text);
+        if (fetchedCheck.isTooShort) {
+          const titleFallback =
+            fetched.isYouTube && fetched.title
+              ? {
+                  title: fetched.title,
+                  author: fetched.author || '',
+                  url: sourceUrl,
+                  count: params.count,
+                  defaultTag: params.defaultTag
+                }
+              : null;
+          showBatchError(`⚠️ [자막 길이 부족] ${fetchedCheck.shortErrorMessage}`, titleFallback);
+          showToast(
+            '영상 제목이 아닌 전체 영어 대사(스크립트)를 붙여넣어 주세요. (유튜브 영상 설명 > 스크립트 표시)',
+            4800
+          );
+          if (!titleFallback && el.batchTranscriptInput) el.batchTranscriptInput.focus();
+          return;
+        }
+        textToAnalyze = fetchedCheck.cleaned;
+        sourceTitle = fetched.title || sourceTitle;
+        autoFetchedSource = fetched.source || '';
+      } else {
+        const msg = '유튜브/웹 URL 또는 영어 자막·스크립트를 입력해 주세요.';
+        showBatchError(`⚠️ ${msg}`);
+        showToast(msg);
+        return;
+      }
+
+      if (el.startBatchExtractBtn) {
+        el.startBatchExtractBtn.textContent = '🤖 AI가 핵심 표현 추출 중...';
+      }
+
+      const extracted = await Evaluator.extractExpressionsFromText(
+        {
+          text: textToAnalyze,
+          count: params.count,
+          defaultTag: params.defaultTag,
+          sourceTitle,
+          sourceUrl
+        },
+        saved.aiConfig
+      );
+
+      batchLastParams = {
+        ...params,
+        transcript: textToAnalyze,
+        sourceTitle,
+        isTitleEstimateMode: false
+      };
+
+      batchDraftItems = extracted.items.map((item) => {
+        const dup = getExpressionDuplicateStatus(item.expression);
+        return {
+          ...item,
+          isTitleEstimated: false,
+          _checked: dup !== 'base'
+        };
+      });
+
+      const aiName = extracted.mode === 'gemini' ? 'Google Gemini' : 'OpenAI';
+      const modelLabel = extracted.model ? ` (${extracted.model})` : '';
+      const titlePart = sourceTitle ? ` · 출처: "${sourceTitle}"` : '';
+      const autoCaptionPart = autoFetchedSource ? ' (자동 자막 수집 성공)' : '';
+      const recoverPart =
+        extracted.recovered && extracted.recoveryNote ? ` · 🛠️ ${extracted.recoveryNote}` : '';
+      if (el.batchPreviewBanner) {
+        el.batchPreviewBanner.classList.remove('is-fallback', 'is-error');
+        el.batchPreviewBanner.classList.add('is-ai');
+        el.batchPreviewBanner.textContent = `🤖 ${aiName}${modelLabel}에서 ${batchDraftItems.length}개 핵심 표현을 추출했어요${autoCaptionPart}${titlePart}${recoverPart}. 내용을 검토·수정한 뒤 일괄 저장을 눌러 주세요.`;
+      }
+
+      renderBatchDraftList();
+      setBatchStep(2);
+      showToast(
+        extracted.recovered
+          ? `🛠️ JSON 일부 보정 후 ${batchDraftItems.length}개 표현을 복구했어요!`
+          : `✨ ${batchDraftItems.length}개 표현 초안을 추출했어요!`
+      );
+    } catch (err) {
+      const errMsg = err && err.message ? err.message : '[Gemini 응답 오류] 일괄 추출 중 오류가 발생했습니다.';
+      const rawSnippet = (err && (err.rawSnippet || err.rawBody)) || '';
+      batchRetryParams = { ...params, isTitleEstimateMode: false };
+      showToast(errMsg, 5500);
+      if (fromStep2 && el.batchPreviewBanner) {
+        el.batchPreviewBanner.classList.remove('is-ai', 'is-fallback');
+        el.batchPreviewBanner.classList.add('is-error');
+        el.batchPreviewBanner.textContent = `❌ ${errMsg}`;
+      } else {
+        showBatchError(`❌ ${errMsg}`, null, { canRetry: true, rawSnippet });
+      }
+    } finally {
+      if (el.startBatchExtractBtn) {
+        el.startBatchExtractBtn.disabled = false;
+        el.startBatchExtractBtn.textContent = '✨ 표현 일괄 추출';
+      }
+      if (el.batchRegenerateBtn) {
+        el.batchRegenerateBtn.disabled = false;
+        el.batchRegenerateBtn.textContent = '🔄 다시 추출';
+      }
+      updateBatchSelectedCounter();
+    }
+  }
+
+  async function handleBatchExtractSubmit(e) {
+    e.preventDefault();
+    const url = String(el.batchSourceUrl ? el.batchSourceUrl.value : '').trim();
+    const transcript = String(el.batchTranscriptInput ? el.batchTranscriptInput.value : '').trim();
+    const count = Number(el.batchExtractCount ? el.batchExtractCount.value : 5) || 5;
+    const defaultTag = String(el.batchDefaultTag ? el.batchDefaultTag.value : '').trim() || '유튜브';
+
+    await runBatchExtraction({ url, transcript, count, defaultTag, sourceTitle: '' }, { fromStep2: false });
+  }
+
+  async function handleConfirmBatchSave() {
+    const selected = batchDraftItems.filter((item) => item._checked);
+    if (!selected.length) {
+      showToast('저장할 표현을 1개 이상 선택해 주세요.');
+      return;
+    }
+
+    const createdBy = Storage.getActiveUser() || '익명';
+    const shouldBookmark = Boolean(el.batchBookmarkCheck && el.batchBookmarkCheck.checked);
+    const seenInBatch = new Set();
+    const toSave = [];
+    let skippedBase = 0;
+
+    for (const item of selected) {
+      const expr = String(item.expression || '').trim();
+      const meaning = String(item.meaning || '').trim();
+      if (!expr || !meaning) {
+        showToast('선택된 항목 중 표현 또는 뜻이 비어 있는 카드가 있어요.');
+        return;
+      }
+      const lower = expr.toLowerCase();
+      if (seenInBatch.has(lower)) continue;
+      seenInBatch.add(lower);
+
+      const dup = getExpressionDuplicateStatus(expr);
+      if (dup === 'base') {
+        skippedBase++;
+        continue;
+      }
+      toSave.push(item);
+    }
+
+    if (!toSave.length) {
+      showToast('선택된 표현이 모두 기본 60개 목록에 이미 있어요.');
+      return;
+    }
+
+    if (el.confirmBatchSaveBtn) el.confirmBatchSaveBtn.disabled = true;
+    if (el.batchRegenerateBtn) el.batchRegenerateBtn.disabled = true;
+    if (el.batchBackBtn) el.batchBackBtn.disabled = true;
+
+    let savedCount = 0;
+    let offlineCount = 0;
+
+    try {
+      for (let i = 0; i < toSave.length; i++) {
+        const item = toSave[i];
+        if (el.confirmBatchSaveBtn) {
+          el.confirmBatchSaveBtn.textContent = `☁️ DB 저장 중... (${i + 1} / ${toSave.length})`;
+        }
+
+        const expression = String(item.expression || '').trim();
+        const lower = expression.toLowerCase();
+        const existingCustom = sharedExpressions.find(
+          (s) => String(s.expression || '').trim().toLowerCase() === lower
+        );
+        const customId = existingCustom
+          ? existingCustom.id
+          : `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const customNo = existingCustom
+          ? existingCustom.no
+          : `C${String(sharedExpressions.length + 1).padStart(2, '0')}`;
+
+        const casual =
+          String((item.examples && item.examples.casual) || '').trim() ||
+          `I often use "${expression}" in real life.`;
+        const textbook =
+          String((item.examples && item.examples.textbook) || '').trim() || casual;
+        const mergedKeywords = Array.from(
+          new Set([
+            lower,
+            ...(Array.isArray(item.keywords) ? item.keywords : [])
+          ])
+        ).filter(Boolean);
+
+        const exprObj = {
+          id: customId,
+          no: customNo,
+          level: item.level === 'beginner' ? 'beginner' : 'intermediate',
+          expression,
+          ipa: String(item.ipa || '').trim(),
+          meaning: String(item.meaning || '').trim(),
+          konglish: String(item.konglish || '').trim() || '-',
+          contextTag: String(item.contextTag || '유튜브').trim() || '유튜브',
+          contextDesc:
+            String(item.contextDesc || '').trim() ||
+            '실제 영상·콘텐츠에서 원어민이 자주 사용하는 표현이에요.',
+          prompts:
+            Array.isArray(item.prompts) && item.prompts.length >= 2
+              ? item.prompts
+              : [
+                  `실제 대화에서 "${item.meaning}"라는 뜻으로 핵심 표현을 넣어 말해보세요.`,
+                  `다른 상황에서도 "${item.meaning}"의 뉘앙스로 한 문장 만들어 보세요.`
+                ],
+          examples: {
+            casual,
+            textbook,
+            casualAlt: (item.examples && item.examples.casualAlt) || textbook || casual
+          },
+          pronunciation: {
+            hangul: (item.pronunciation && item.pronunciation.hangul) || expression,
+            tip:
+              (item.pronunciation && item.pronunciation.tip) ||
+              '원어민 TTS와 YouGlish 링크로 강세와 연음을 따라 말해 보세요.'
+          },
+          grammarNote:
+            item.grammarNote ||
+            `"${expression}"은(는) "${item.meaning}"의 뜻으로 원어민이 자주 사용하는 표현입니다.`,
+          keywords: mergedKeywords,
+          sourceUrl: String(item.sourceUrl || '').trim(),
+          sourceQuote: String(item.sourceQuote || '').trim(),
+          isTitleEstimated: Boolean(item.isTitleEstimated),
+          isCustom: true,
+          createdBy,
+          _overwrite: Boolean(existingCustom)
+        };
+
+        const addRes = await Storage.addSharedExpression(exprObj, createdBy);
+        if (addRes && addRes.ok) {
+          savedCount++;
+          if (!addRes.synced) offlineCount++;
+          sharedExpressions = addRes.expressions || Storage.getCachedSharedExpressions();
+          if (shouldBookmark && addRes.expression && addRes.expression.id) {
+            Storage.toggleBookmark(addRes.expression.id, true);
+          }
+        }
+
+        // Small gap between sequential POSTs so Google Apps Script processes each cleanly
+        if (i < toSave.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 160));
+        }
+      }
+
+      updateHeaderStats();
+      updateSyncTimeLabel();
+      if (el.bookmarksModal && el.bookmarksModal.classList.contains('open')) {
+        openBookmarksModal();
+      }
+      batchDraftItems = [];
+      batchLastParams = null;
+      closeAddExprModal();
+
+      const totalCount = getAllExpressions().length;
+      const skipPart = skippedBase > 0 ? ` · 기본 중복 ${skippedBase}개 제외` : '';
+      const bookmarkPart = shouldBookmark ? ' · 복습노트 추가됨' : '';
+      if (offlineCount > 0) {
+        showToast(
+          `💾 ${savedCount}개 표현 로컬 저장 완료 (오프라인${skipPart}${bookmarkPart} · 총 ${totalCount}개)`,
+          4200
+        );
+      } else {
+        showToast(
+          `✅ ${savedCount}개 표현을 공용 DB에 일괄 저장했어요! (${skipPart ? skipPart.slice(3) + ' · ' : ''}총 ${totalCount}개${bookmarkPart})`,
+          4200
+        );
+      }
+    } finally {
+      if (el.batchRegenerateBtn) el.batchRegenerateBtn.disabled = false;
+      if (el.batchBackBtn) el.batchBackBtn.disabled = false;
+      updateBatchSelectedCounter();
+    }
+  }
+
+  async function syncSharedExpressions() {
+    if (!Storage || !Storage.fetchSharedExpressions) return null;
+    const prevCount = getAllExpressions().length;
+    const res = await Storage.fetchSharedExpressions();
+    if (res && Array.isArray(res.expressions)) {
+      sharedExpressions = res.expressions;
+      const nextCount = getAllExpressions().length;
+      if (nextCount !== prevCount) {
+        updateHeaderStats();
+      }
+    }
+    return res;
   }
 
   function updateSyncTimeLabel(statusText = null) {
@@ -753,7 +2193,13 @@
     if (el.syncSheetBtn) el.syncSheetBtn.disabled = true;
     if (manual) updateSyncTimeLabel('동기화 중...');
     try {
-      const res = await Storage.syncWithRemote({ forcePush: manual });
+      const [res, sharedRes] = await Promise.all([
+        Storage.syncWithRemote({ forcePush: manual }),
+        syncSharedExpressions()
+      ]);
+
+      updateHeaderStats();
+
       if (res.action === 'error') {
         updateSyncTimeLabel('로컬 모드');
         if (manual) showToast(`시트 동기화 실패 (${res.error}) · 로컬에 저장됨`);
@@ -764,9 +2210,17 @@
         refreshUserProfileUI();
         updateHeaderStats();
         startNewQuiz({ keepSame: false, scroll: false });
-        if (manual) showToast('Google 시트에서 최신 기록을 불러왔어요!');
+        if (manual) showToast('Google 시트에서 최신 기록과 공용 표현을 불러왔어요!');
       } else if (manual) {
-        showToast('Google 시트에 학습 기록을 동기화했어요!');
+        const sharedCount =
+          sharedRes && Array.isArray(sharedRes.expressions)
+            ? sharedRes.expressions.length
+            : sharedExpressions.length;
+        showToast(
+          sharedCount > 0
+            ? `Google 시트 동기화 완료! (공용 표현 ${sharedCount}개 포함 총 ${getAllExpressions().length}개)`
+            : 'Google 시트에 학습 기록을 동기화했어요!'
+        );
       }
     } finally {
       if (el.syncSheetBtn) el.syncSheetBtn.disabled = false;
@@ -837,6 +2291,141 @@
       window.speechSynthesis.addEventListener('voiceschanged', populateVoiceSelect);
     }
 
+    if (el.openAddExprBtn) {
+      el.openAddExprBtn.addEventListener('click', openAddExprModal);
+    }
+    if (el.closeAddExprBtn) {
+      el.closeAddExprBtn.addEventListener('click', closeAddExprModal);
+    }
+    if (el.cancelAddExprBtn) {
+      el.cancelAddExprBtn.addEventListener('click', closeAddExprModal);
+    }
+    if (el.addExprModal) {
+      el.addExprModal.addEventListener('click', (e) => {
+        if (e.target === el.addExprModal) closeAddExprModal();
+      });
+    }
+    if (el.tagPresetChips) {
+      el.tagPresetChips.forEach((chip) => {
+        chip.addEventListener('click', () => {
+          if (el.addExprTag) el.addExprTag.value = chip.dataset.tagPreset || '일상';
+          updateTagPresetActive(chip.dataset.tagPreset);
+        });
+      });
+    }
+    if (el.addExprTag) {
+      el.addExprTag.addEventListener('input', (e) => {
+        updateTagPresetActive(e.target.value);
+      });
+    }
+    if (el.addExprForm) {
+      el.addExprForm.addEventListener('submit', handleGenerateDraftSubmit);
+    }
+    if (el.openFallbackDraftBtn) {
+      el.openFallbackDraftBtn.addEventListener('click', () => {
+        if (!pendingDraftInput) return;
+        runDraftGeneration(pendingDraftInput, { forceFallback: true, fromStep2: false });
+      });
+    }
+    if (el.backToStep1Btn) {
+      el.backToStep1Btn.addEventListener('click', () => {
+        hideAddExprApiError();
+        renderAddExprStep1Banner();
+        setAddExprStep(1);
+      });
+    }
+    if (el.regenerateDraftBtn) {
+      el.regenerateDraftBtn.addEventListener('click', handleRegenerateDraft);
+    }
+    if (el.confirmSaveDraftBtn) {
+      el.confirmSaveDraftBtn.addEventListener('click', handleConfirmSaveDraft);
+    }
+    if (el.addModeSingleBtn) {
+      el.addModeSingleBtn.addEventListener('click', () => setAddExprMode('single'));
+    }
+    if (el.addModeBatchBtn) {
+      el.addModeBatchBtn.addEventListener('click', () => setAddExprMode('batch'));
+    }
+    if (el.cancelBatchBtn) {
+      el.cancelBatchBtn.addEventListener('click', closeAddExprModal);
+    }
+    if (el.batchSourceUrl) {
+      el.batchSourceUrl.addEventListener('input', (e) => {
+        const val = String(e.target.value || '').trim().toLowerCase();
+        if (!el.batchDefaultTag) return;
+        const cur = el.batchDefaultTag.value.trim();
+        if (cur === '유튜브' || cur === '뉴스/CNN' || cur === '웹 아티클' || !cur) {
+          if (val.includes('youtube.com') || val.includes('youtu.be')) {
+            el.batchDefaultTag.value = '유튜브';
+          } else if (val.includes('cnn.com') || val.includes('bbc.') || val.includes('reuters.') || val.includes('nytimes.')) {
+            el.batchDefaultTag.value = '뉴스/CNN';
+          } else if (/^https?:\/\//.test(val)) {
+            el.batchDefaultTag.value = '웹 아티클';
+          }
+        }
+      });
+    }
+    if (el.batchExtractForm) {
+      el.batchExtractForm.addEventListener('submit', handleBatchExtractSubmit);
+    }
+    if (el.retryBatchExtractBtn) {
+      el.retryBatchExtractBtn.addEventListener('click', () => {
+        if (batchRetryParams) {
+          runBatchExtraction(batchRetryParams, { fromStep2: false });
+          return;
+        }
+        const url = String(el.batchSourceUrl ? el.batchSourceUrl.value : '').trim();
+        const transcript = String(el.batchTranscriptInput ? el.batchTranscriptInput.value : '').trim();
+        const count = Number(el.batchExtractCount ? el.batchExtractCount.value : 6) || 6;
+        const defaultTag = String(el.batchDefaultTag ? el.batchDefaultTag.value : '').trim() || '유튜브';
+        runBatchExtraction({ url, transcript, count, defaultTag, sourceTitle: '' }, { fromStep2: false });
+      });
+    }
+    if (el.runTitleEstimateBtn) {
+      el.runTitleEstimateBtn.addEventListener('click', () => {
+        if (!pendingTitleFallbackMeta) return;
+        const meta = {
+          ...pendingTitleFallbackMeta,
+          count: Number(el.batchExtractCount ? el.batchExtractCount.value : 5) || 5,
+          defaultTag: String(el.batchDefaultTag ? el.batchDefaultTag.value : '').trim() || '유튜브'
+        };
+        runBatchTitleEstimation(meta, { fromStep2: false });
+      });
+    }
+    if (el.focusTranscriptBtn) {
+      el.focusTranscriptBtn.addEventListener('click', () => {
+        if (el.batchTranscriptInput) {
+          el.batchTranscriptInput.focus();
+          el.batchTranscriptInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+    }
+    if (el.batchSelectAllCheck) {
+      el.batchSelectAllCheck.addEventListener('change', (e) => {
+        const checked = e.target.checked;
+        batchDraftItems.forEach((item) => {
+          item._checked = checked;
+        });
+        renderBatchDraftList();
+      });
+    }
+    if (el.batchBackBtn) {
+      el.batchBackBtn.addEventListener('click', () => {
+        hideBatchError();
+        renderBatchStep1Banner();
+        setBatchStep(1);
+      });
+    }
+    if (el.batchRegenerateBtn) {
+      el.batchRegenerateBtn.addEventListener('click', () => {
+        if (!batchLastParams) return;
+        runBatchExtraction(batchLastParams, { fromStep2: true });
+      });
+    }
+    if (el.confirmBatchSaveBtn) {
+      el.confirmBatchSaveBtn.addEventListener('click', handleConfirmBatchSave);
+    }
+
     el.openBookmarksBtn.addEventListener('click', openBookmarksModal);
     el.closeBookmarksBtn.addEventListener('click', () => {
       TTS.stop();
@@ -857,11 +2446,59 @@
       if (e.target === el.settingsModal) el.settingsModal.classList.remove('open');
     });
 
-    el.saveSettingsBtn.addEventListener('click', () => {
-      Storage.saveAiConfig(el.aiProviderSelect.value, el.aiApiKeyInput.value);
+    el.aiApiKeyInput.addEventListener('input', hideSettingsKeyError);
+    el.aiProviderSelect.addEventListener('change', hideSettingsKeyError);
+
+    el.saveSettingsBtn.addEventListener('click', async () => {
+      const provider = el.aiProviderSelect.value;
+      const apiKey =
+        Evaluator && Evaluator.cleanApiKey
+          ? Evaluator.cleanApiKey(el.aiApiKeyInput.value)
+          : String(el.aiApiKeyInput.value || '')
+              .replace(/[\r\n]+/g, '')
+              .trim();
+      const validation =
+        Evaluator && Evaluator.validateAiConfig
+          ? Evaluator.validateAiConfig({ provider, apiKey })
+          : { valid: true, provider, apiKey };
+
+      if (!validation.valid) {
+        showSettingsKeyError(validation.message);
+        showToast(`⚠️ ${validation.message}`, 4000);
+        el.aiApiKeyInput.focus();
+        return;
+      }
+
+      hideSettingsKeyError();
+      Storage.saveAiConfig(provider, apiKey);
       if (el.gsWebAppUrlInput) {
         Storage.setWebAppUrl(el.gsWebAppUrlInput.value);
       }
+
+      const shouldVerifyGemini =
+        Boolean(apiKey) &&
+        validation.provider === 'gemini' &&
+        Evaluator &&
+        typeof Evaluator.resolveGeminiModel === 'function';
+
+      if (shouldVerifyGemini) {
+        el.saveSettingsBtn.disabled = true;
+        el.saveSettingsBtn.textContent = '🔍 Gemini 모델 확인 중...';
+        try {
+          const resolved = await Evaluator.resolveGeminiModel(apiKey, { forceRefresh: true });
+          el.settingsModal.classList.remove('open');
+          showToast(`✅ Gemini 연결 완료 (자동 선택 모델: ${resolved.shortName})`, 4200);
+        } catch (err) {
+          const msg = err && err.message ? err.message : 'Gemini 모델 목록 조회에 실패했습니다.';
+          showSettingsKeyError(`설정은 저장되었으나 연결 확인에 실패했습니다: ${msg}`);
+          showToast(`❌ ${msg}`, 5500);
+        } finally {
+          el.saveSettingsBtn.disabled = false;
+          el.saveSettingsBtn.textContent = '설정 저장';
+        }
+        return;
+      }
+
       el.settingsModal.classList.remove('open');
       showToast('설정이 저장되었어요.');
     });

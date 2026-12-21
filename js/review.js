@@ -330,6 +330,35 @@
       });
     }
 
+    function buildExternalLinksHtml(expression, sourceUrl = '') {
+      const expr = String(expression || '').trim();
+      const vloglishUrl = `https://vloglish.homes/?q=${encodeURIComponent(expr)}`;
+      const youglishUrl = `https://youglish.com/pronounce/${encodeURIComponent(expr)}/english`;
+      const youtubeUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+        `"${expr}" english`
+      )}`;
+      const newsUrl = `https://news.google.com/search?q=${encodeURIComponent(
+        `"${expr}"`
+      )}&hl=en-US&gl=US&ceid=US:en`;
+      const safeSource = /^https?:\/\/.+/i.test(String(sourceUrl || '').trim())
+        ? String(sourceUrl).trim()
+        : '';
+
+      return `
+        <div class="bookmark-ext-links">
+          <a class="ext-link" href="${vloglishUrl}" target="_blank" rel="noopener noreferrer">🎬 Vloglish ↗</a>
+          <a class="ext-link" href="${youglishUrl}" target="_blank" rel="noopener noreferrer">🎧 YouGlish ↗</a>
+          <a class="ext-link" href="${youtubeUrl}" target="_blank" rel="noopener noreferrer">▶️ YouTube 실제 사용 ↗</a>
+          <a class="ext-link" href="${newsUrl}" target="_blank" rel="noopener noreferrer">📰 CNN/뉴스 문맥 ↗</a>
+          ${
+            safeSource
+              ? `<a class="ext-link" href="${escapeHtml(safeSource)}" target="_blank" rel="noopener noreferrer">🔗 출처 원문 ↗</a>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
     function renderListView(container, items, weakSet) {
       const listHtml = items
         .map((item) => {
@@ -342,14 +371,21 @@
                 <div style="font-weight:800;font-size:15px;">
                   ${escapeHtml(item.expression)}
                   <span style="color:var(--coral);font-size:13px;font-weight:700;">${escapeHtml(item.meaning)}</span>
+                  ${item.isCustom ? `<span class="custom-expr-badge" title="등록자: ${escapeHtml(item.createdBy || '익명')}">🌐 공용</span>` : ''}
                   ${isWeak ? '<span class="weak-badge">🔥 집중 복습</span>' : ''}
                 </div>
                 <div style="font-size:13px;color:var(--charcoal-light);margin-top:4px;">"${escapeHtml(exampleText)}"</div>
+                ${
+                  item.sourceQuote
+                    ? `<div style="font-size:12px;color:var(--muted);margin-top:3px;">💬 출처 발화: “${escapeHtml(item.sourceQuote)}”</div>`
+                    : ''
+                }
                 <div style="font-size:12px;color:var(--muted);margin-top:2px;">피해야 할 콩글리시: ${escapeHtml(item.konglish)} ❌</div>
                 <div class="bookmark-tts-row">
                   <button type="button" class="tts-btn" data-bm-tts="${escapeHtml(speakText)}" data-rate="0.75">🐢 0.75x</button>
                   <button type="button" class="tts-btn" data-bm-tts="${escapeHtml(speakText)}" data-rate="1.0">🔊 1.0x</button>
                 </div>
+                ${buildExternalLinksHtml(item.expression, item.sourceUrl)}
               </div>
               <button type="button" class="bookmark-btn active" data-modal-unbookmark="${item.id}">해제</button>
             </div>
