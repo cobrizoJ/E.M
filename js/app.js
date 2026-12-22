@@ -587,7 +587,7 @@
           t.linkNext && tokens[tIdx + 1] ? `${t.text} ${tokens[tIdx + 1].text}` : t.text;
         const pitchSvg = t.role === 'stress' ? buildPitchSvg(t.pitch) : '';
         const liaisonSvg = t.linkNext
-          ? '<svg class="pv-liaison-arc" viewBox="0 0 44 14" aria-hidden="true"><path d="M3,3 Q22,15 41,3" /></svg>'
+          ? '<svg class="pv-liaison-arc" viewBox="0 0 36 12" aria-hidden="true"><path d="M3,2 Q18,12 33,2" /></svg>'
           : '';
 
         return `

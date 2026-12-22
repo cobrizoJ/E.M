@@ -57,12 +57,12 @@ body {
 .site-header {
   position: sticky;
   top: 0;
-  z-index: 50;
-  background: rgba(250, 247, 242, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  z-index: 80;
+  background: rgba(250, 247, 242, 0.98);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-bottom: 1px solid var(--border);
-  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  padding-top: calc(18px + env(safe-area-inset-top, 0px));
   padding-bottom: 12px;
 }
 
@@ -894,24 +894,26 @@ body {
 .pron-visual-card {
   background: #0b0d12;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 14px;
-  padding: 12px 14px 14px;
-  margin: 8px 0 12px;
+  border-radius: 10px;
+  padding: 7px 9px 8px;
+  margin: 4px 0 7px;
   color: #f8fafc;
-  box-shadow: 0 10px 24px rgba(11, 13, 18, 0.22);
+  box-shadow: 0 6px 14px rgba(11, 13, 18, 0.2);
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .pv-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 5px;
 }
 
 .pv-badge {
-  font-size: 11.5px;
+  font-size: 10px;
   font-weight: 700;
   color: #cbd5e1;
   letter-spacing: -0.01em;
@@ -920,22 +922,23 @@ body {
 .pv-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
 .pv-play-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
+  gap: 3px;
+  padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.08);
   color: #f1f5f9;
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 10px;
   font-weight: 700;
+  line-height: 1.25;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -960,14 +963,15 @@ body {
 
 .pv-stage {
   overflow-x: auto;
-  padding: 6px 2px 4px;
+  max-width: 100%;
+  padding: 2px 1px 2px;
 }
 
 .pv-flow {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 14px 8px;
+  gap: 6px 4px;
 }
 
 .pv-group {
@@ -984,7 +988,7 @@ body {
   background: none;
   border: none;
   padding: 0;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   cursor: pointer;
   color: inherit;
   font-family: inherit;
@@ -994,11 +998,11 @@ body {
   display: inline-block;
   background: #3f434a;
   color: #ffffff;
-  font-size: 11px;
+  font-size: 9.5px;
   font-weight: 700;
-  line-height: 1.25;
-  padding: 4px 10px;
-  border-radius: 8px;
+  line-height: 1.15;
+  padding: 2px 6px;
+  border-radius: 5px;
   white-space: nowrap;
   transition: background 0.15s ease;
 }
@@ -1011,18 +1015,18 @@ body {
 .pv-callout-arrow {
   width: 0;
   height: 0;
-  border-left: 5px solid transparent;
-  border-right: 5px solid transparent;
-  border-top: 5px solid #6b7280;
+  border-left: 3.5px solid transparent;
+  border-right: 3.5px solid transparent;
+  border-top: 3.5px solid #6b7280;
   margin-top: 1px;
 }
 
 .pv-bracket {
   width: 100%;
-  height: 6px;
-  border-top: 1.5px solid #6b7280;
-  border-left: 1.5px solid #6b7280;
-  border-right: 1.5px solid #6b7280;
+  height: 3.5px;
+  border-top: 1px solid #6b7280;
+  border-left: 1px solid #6b7280;
+  border-right: 1px solid #6b7280;
   border-radius: 2px 2px 0 0;
 }
 
@@ -1030,7 +1034,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: 4px;
 }
 
 .pv-token {
@@ -1040,8 +1044,8 @@ body {
   align-items: center;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 2px 4px 4px;
+  border-radius: 5px;
+  padding: 1px 3px 2px;
   margin: 0;
   cursor: pointer;
   font-family: inherit;
@@ -1061,13 +1065,13 @@ body {
 .pv-pitch-slot {
   display: block;
   width: 100%;
-  height: 18px;
-  margin-bottom: 2px;
+  height: 10px;
+  margin-bottom: 1px;
 }
 
 .pv-pitch-svg {
   width: 100%;
-  height: 18px;
+  height: 10px;
   display: block;
   overflow: visible;
 }
@@ -1075,31 +1079,31 @@ body {
 .pv-pitch-svg path {
   fill: none;
   stroke: #fde047;
-  stroke-width: 2.6;
+  stroke-width: 2.4;
   stroke-linecap: round;
 }
 
 .pv-en {
   display: inline-block;
-  line-height: 1.15;
+  line-height: 1.1;
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
 .pv-token.is-reduced .pv-en {
-  font-size: 16px;
+  font-size: 11.5px;
   font-weight: 700;
-  color: #8b909a;
+  color: #949ba6;
 }
 
 .pv-token.is-normal .pv-en {
-  font-size: 18px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #e2e8f0;
 }
 
 .pv-token.is-stress .pv-en {
-  font-size: 22px;
+  font-size: 14.5px;
   font-weight: 800;
 }
 
@@ -1113,7 +1117,7 @@ body {
 
 .pv-liaison-slot {
   display: block;
-  height: 10px;
+  height: 6px;
   width: 100%;
   position: relative;
 }
@@ -1122,16 +1126,16 @@ body {
   position: absolute;
   left: 52%;
   top: -1px;
-  width: 34px;
-  height: 12px;
+  width: 20px;
+  height: 7px;
   pointer-events: none;
   z-index: 2;
 }
 
 .pv-liaison-arc path {
   fill: none;
-  stroke: #8b909a;
-  stroke-width: 2.2;
+  stroke: #949ba6;
+  stroke-width: 2;
   stroke-linecap: round;
 }
 
@@ -1141,26 +1145,26 @@ body {
 
 .pv-ko {
   display: inline-block;
-  margin-top: 2px;
-  min-height: 18px;
-  line-height: 1.2;
+  margin-top: 1px;
+  min-height: 12px;
+  line-height: 1.15;
   white-space: nowrap;
 }
 
 .pv-token.is-reduced .pv-ko {
-  font-size: 12px;
+  font-size: 9.5px;
   font-weight: 600;
   color: #9aa0a6;
 }
 
 .pv-token.is-normal .pv-ko {
-  font-size: 13px;
+  font-size: 10.5px;
   font-weight: 600;
   color: #cbd5e1;
 }
 
 .pv-token.is-stress .pv-ko {
-  font-size: 14.5px;
+  font-size: 11.5px;
   font-weight: 800;
 }
 
@@ -1175,9 +1179,9 @@ body {
 .pv-segment-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-  padding-top: 9px;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 5px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -1186,9 +1190,9 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #e2e8f0;
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: 2px 7px;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 9.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -1202,14 +1206,20 @@ body {
 }
 
 @media (max-width: 600px) {
+  .pv-flow {
+    gap: 5px 3px;
+  }
+  .pv-group-tokens {
+    gap: 3px;
+  }
   .pv-token.is-reduced .pv-en {
-    font-size: 14.5px;
+    font-size: 11px;
   }
   .pv-token.is-normal .pv-en {
-    font-size: 16.5px;
+    font-size: 12px;
   }
   .pv-token.is-stress .pv-en {
-    font-size: 19.5px;
+    font-size: 13.5px;
   }
 }
 
@@ -1550,9 +1560,10 @@ body {
 
 @media (max-width: 640px) {
   .site-header {
-    position: static;
-    padding-top: calc(10px + env(safe-area-inset-top, 0px));
-    padding-bottom: 10px;
+    position: relative;
+    z-index: 80;
+    padding-top: calc(18px + env(safe-area-inset-top, 0px));
+    padding-bottom: 12px;
   }
 
   .header-inner {
