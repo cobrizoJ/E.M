@@ -578,8 +578,169 @@
       recommendedCasual,
       recommendedTextbook,
       feedback: feedbackParts.join(' '),
-      pronunciation: item.pronunciation
+      pronunciation: {
+        ...item.pronunciation,
+        visual: buildVisualPronunciation(
+          recommendedCasual,
+          item.pronunciation,
+          item.expression
+        )
+      }
     };
+  }
+
+  const REDUCED_FUNCTION_WORDS = new Set([
+    'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'him', 'her', 'us', 'them',
+    'my', 'your', 'his', 'its', 'our', 'their', 'is', 'am', 'are', 'was', 'were',
+    'be', 'been', 'being', 'do', 'does', 'did', 'have', 'has', 'had', 'will', 'would',
+    'can', 'could', 'should', 'shall', 'may', 'might', 'must', 'a', 'an', 'the',
+    'to', 'of', 'in', 'on', 'at', 'for', 'with', 'by', 'from', 'as', 'into', 'onto',
+    'and', 'or', 'but', 'so', 'if', 'that', 'this', 'than', 'uh', 'um', 'oh', 'well',
+    'just', 'kinda', 'sorta', 'gonna', 'wanna', 'gotta', 'im', "i'm", "it's", "that's",
+    "there's", "you're", "we're", "they're", "don't", "didn't", "can't", "won't"
+  ]);
+
+  function sanitizePronVisual(rawVisual) {
+    const arr = Array.isArray(rawVisual)
+      ? rawVisual
+      : rawVisual && Array.isArray(rawVisual.tokens)
+      ? rawVisual.tokens
+      : null;
+    if (!arr || !arr.length) return null;
+
+    const cleaned = arr
+      .filter((t) => t && typeof t === 'object' && String(t.text || '').trim())
+      .map((t) => {
+        const role =
+          t.role === 'stress' || t.role === 'reduced' ? t.role : 'normal';
+        const pitch =
+          t.pitch === 'rise-fall' || t.pitch === 'rise' || t.pitch === 'fall'
+            ? t.pitch
+            : role === 'stress'
+            ? 'rise-fall'
+            : 'none';
+        return {
+          text: String(t.text || '').trim(),
+          ko: String(t.ko || '').trim(),
+          role,
+          stressPart: String(t.stressPart || '').trim(),
+          koStressPart: String(t.koStressPart || '').trim(),
+          linkNext: Boolean(t.linkNext),
+          pitch,
+          label: String(t.label || '').trim()
+        };
+      });
+
+    return cleaned.length ? cleaned : null;
+  }
+
+  function guessStressPart(word) {
+    const clean = String(word || '').replace(/[^a-zA-Z']/g, '');
+    if (clean.length <= 5) return '';
+    const match = word.match(/^([^aeiouyAEIOUY]*[aeiouyAEIOUY]+[^aeiouyAEIOUY]?)/);
+    if (match && match[1] && match[1].length < clean.length - 1) {
+      return match[1];
+    }
+    return '';
+  }
+
+  function shouldLinkWords(currWord, nextWord) {
+    const c = String(currWord || '').replace(/[^a-zA-Z']/g, '').toLowerCase();
+    const n = String(nextWord || '').replace(/[^a-zA-Z']/g, '').toLowerCase();
+    if (!c || !n) return false;
+    if (/[,.?!;]$/.test(currWord)) return false;
+    const endsConsonant = /[bcdfghjklmnpqrstvwxz]$/.test(c);
+    const startsVowelOrWeak = /^[aeiouy]/.test(n) || /^(him|her|his|have|has|had)$/.test(n);
+    return endsConsonant && startsVowelOrWeak;
+  }
+
+  function buildVisualPronunciationFallback(sentence, pronunciation, expression) {
+    const rawSentence = String(sentence || '').trim();
+    const words = rawSentence ? rawSentence.split(/\s+/).filter(Boolean) : [];
+    if (!words.length) return [];
+
+    const exprWords = new Set(
+      String(expression || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s']/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 2)
+    );
+
+    const tokens = words.map((w, idx) => {
+      const clean = w.replace(/[^a-zA-Z']/g, '').toLowerCase();
+      const isReduced = REDUCED_FUNCTION_WORDS.has(clean) && !exprWords.has(clean);
+      const isExprWord = exprWords.has(clean);
+      const isContent = !isReduced && clean.length >= 3;
+      const role = isReduced
+        ? 'reduced'
+        : isExprWord || (isContent && (idx >= words.length - 2 || clean.length >= 5))
+        ? 'stress'
+        : 'normal';
+      const linkNext = idx < words.length - 1 && shouldLinkWords(w, words[idx + 1]);
+      return {
+        text: w,
+        ko: '',
+        role,
+        stressPart: role === 'stress' ? guessStressPart(w) : '',
+        koStressPart: '',
+        linkNext,
+        pitch: role === 'stress' ? (idx === words.length - 1 ? 'fall' : 'rise-fall') : 'none',
+        label: ''
+      };
+    });
+
+    if (!tokens.some((t) => t.role === 'stress') && tokens.length) {
+      const last = tokens[tokens.length - 1];
+      last.role = 'stress';
+      last.pitch = 'rise-fall';
+    }
+
+    let runStart = -1;
+    for (let i = 0; i <= tokens.length; i++) {
+      const isRed = i < tokens.length && tokens[i].role === 'reduced';
+      if (isRed && runStart === -1) {
+        runStart = i;
+      } else if (!isRed && runStart !== -1) {
+        const len = i - runStart;
+        if (len >= 2) {
+          const lbl = runStart === 0 ? '전반부 가속화 (빠르게)' : '약화·빠르게';
+          for (let j = runStart; j < i; j++) tokens[j].label = lbl;
+        }
+        runStart = -1;
+      }
+    }
+
+    const hangulRaw = String((pronunciation && pronunciation.hangul) || '')
+      .replace(/[\[\]]/g, '')
+      .trim();
+    const koParts = hangulRaw
+      ? hangulRaw.split(/[\s,]+/).filter(Boolean)
+      : [];
+    if (koParts.length === tokens.length) {
+      tokens.forEach((t, i) => {
+        t.ko = koParts[i];
+      });
+    } else if (koParts.length > 0) {
+      const ratio = koParts.length / tokens.length;
+      tokens.forEach((t, i) => {
+        const start = Math.floor(i * ratio);
+        const end = Math.max(start + 1, Math.floor((i + 1) * ratio));
+        if (i === tokens.length - 1) {
+          t.ko = koParts.slice(start).join(' ');
+        } else if (start < koParts.length) {
+          t.ko = koParts.slice(start, end).join(' ');
+        }
+      });
+    }
+
+    return tokens;
+  }
+
+  function buildVisualPronunciation(sentence, pronunciation, expression) {
+    const valid = sanitizePronVisual(pronunciation && pronunciation.visual);
+    if (valid) return valid;
+    return buildVisualPronunciationFallback(sentence, pronunciation, expression);
   }
 
   async function evaluateWithGemini(items, answers, promptIndex, apiKey) {
@@ -602,22 +763,32 @@
 - feedback (문법·어휘·뉘앙스 맞춤 피드백 한국어 2~3문장)
 - hangulPron (연음을 반영한 한글 발음 표기)
 - pronTip (원어민 연음 포인트 팁 한국어 1~2문장)
+- pronVisual (recommendedCasual 문장의 단어별 원어민 강세·약화·연음 시각화 배열. 각 원소: { "text": "단어", "ko": "한글발음", "role": "reduced"|"normal"|"stress", "stressPart": "강세음절(선택)", "koStressPart": "한글강세음절(선택)", "linkNext": true|false, "pitch": "rise-fall"|"rise"|"fall"|"none", "label": "전반부 가속화 (빠르게)" 등 연속 약화구간 라벨(없으면 "") })
 데이터: ${JSON.stringify(payload)}`;
 
     const { parsed } = await callGeminiJson(systemPrompt, apiKey);
     return items.map((item, idx) => {
       const r = parsed[idx] || {};
+      const casualSentence = r.recommendedCasual || item.examples.casual;
+      const hangul = r.hangulPron || item.pronunciation.hangul;
+      const tip = r.pronTip || item.pronunciation.tip;
+      const visual = buildVisualPronunciation(
+        casualSentence,
+        { hangul, tip, visual: r.pronVisual },
+        item.expression
+      );
       return {
         id: item.id,
         status: r.status || 'good',
         score: Number(r.score) || 75,
         userSentence: (answers[idx] || '').trim() || '(미작성)',
-        recommendedCasual: r.recommendedCasual || item.examples.casual,
+        recommendedCasual: casualSentence,
         recommendedTextbook: r.recommendedTextbook || item.examples.textbook,
         feedback: r.feedback || item.grammarNote,
         pronunciation: {
-          hangul: r.hangulPron || item.pronunciation.hangul,
-          tip: r.pronTip || item.pronunciation.tip
+          hangul,
+          tip,
+          visual
         }
       };
     });
@@ -646,7 +817,7 @@
           {
             role: 'system',
             content:
-              'You are a Vloglish English tutor for Korean learners. Return JSON with key "results" containing an array of 5 objects with keys: id, status ("great"|"good"|"retry"), score (0-100), recommendedCasual, recommendedTextbook, feedback (Korean), hangulPron, pronTip (Korean).'
+              'You are a Vloglish English tutor for Korean learners. Return JSON with key "results" containing an array of 5 objects with keys: id, status ("great"|"good"|"retry"), score (0-100), recommendedCasual, recommendedTextbook, feedback (Korean), hangulPron, pronTip (Korean), pronVisual (array of {text, ko, role: "reduced"|"normal"|"stress", stressPart, koStressPart, linkNext, pitch: "rise-fall"|"rise"|"fall"|"none", label} for recommendedCasual).'
           },
           { role: 'user', content: JSON.stringify(payload) }
         ]
@@ -658,17 +829,26 @@
     const arr = parsed.results || [];
     return items.map((item, idx) => {
       const r = arr[idx] || {};
+      const casualSentence = r.recommendedCasual || item.examples.casual;
+      const hangul = r.hangulPron || item.pronunciation.hangul;
+      const tip = r.pronTip || item.pronunciation.tip;
+      const visual = buildVisualPronunciation(
+        casualSentence,
+        { hangul, tip, visual: r.pronVisual },
+        item.expression
+      );
       return {
         id: item.id,
         status: r.status || 'good',
         score: Number(r.score) || 75,
         userSentence: (answers[idx] || '').trim() || '(미작성)',
-        recommendedCasual: r.recommendedCasual || item.examples.casual,
+        recommendedCasual: casualSentence,
         recommendedTextbook: r.recommendedTextbook || item.examples.textbook,
         feedback: r.feedback || item.grammarNote,
         pronunciation: {
-          hangul: r.hangulPron || item.pronunciation.hangul,
-          tip: r.pronTip || item.pronunciation.tip
+          hangul,
+          tip,
+          visual
         }
       };
     });
@@ -818,7 +998,16 @@
       },
       pronunciation: {
         hangul: String(gPron.hangul || g.hangulPron || '').trim() || fallback.pronunciation.hangul,
-        tip: String(gPron.tip || g.pronTip || '').trim() || fallback.pronunciation.tip
+        tip: String(gPron.tip || g.pronTip || '').trim() || fallback.pronunciation.tip,
+        visual: buildVisualPronunciation(
+          casual,
+          {
+            hangul: String(gPron.hangul || g.hangulPron || '').trim() || fallback.pronunciation.hangul,
+            tip: String(gPron.tip || g.pronTip || '').trim() || fallback.pronunciation.tip,
+            visual: gPron.visual || g.pronVisual
+          },
+          fallback.expression
+        )
       },
       grammarNote: String(g.grammarNote || '').trim() || fallback.grammarNote,
       keywords
@@ -856,7 +1045,19 @@
   },
   "pronunciation": {
     "hangul": "casual 예문의 연음과 약화를 반영한 한글 발음 표기",
-    "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장"
+    "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장",
+    "visual": [
+      {
+        "text": "casual 예문의 각 단어",
+        "ko": "세로 정렬할 한글 발음",
+        "role": "reduced | normal | stress",
+        "stressPart": "강세 음절(선택, 예: Chand)",
+        "koStressPart": "한글 강세 음절(선택, 예: 챈~)",
+        "linkNext": true,
+        "pitch": "rise-fall | rise | fall | none",
+        "label": "연속 약화·가속 구간이면 '전반부 가속화 (빠르게)' 등, 없으면 ''"
+      }
+    ]
   },
   "grammarNote": "뉘앙스·문법 활용 포인트 한국어 1~2문장",
   "keywords": ["소문자 원형", "시제/변형 형태들"]
@@ -874,11 +1075,12 @@
 
   function sanitizeLooseJson(raw) {
     // Walk char-by-char to:
-    // - escape raw newlines/tabs inside double-quoted strings
-    // - normalize smart quotes safely (outside strings -> ", inside strings -> ')
+    // - escape raw newlines/tabs inside strings
+    // - normalize smart quotes safely (tracking whether string opened with " or “)
     // - strip // and /* */ comments outside strings
     let out = '';
     let inString = false;
+    let openedWithCurly = false;
     let escaped = false;
     const len = raw.length;
 
@@ -897,9 +1099,15 @@
           escaped = true;
           continue;
         }
-        if (ch === '"') {
+        if (ch === '"' && !openedWithCurly) {
           inString = false;
-          out += ch;
+          out += '"';
+          continue;
+        }
+        if (ch === '”' && openedWithCurly) {
+          inString = false;
+          openedWithCurly = false;
+          out += '"';
           continue;
         }
         if (ch === '\n') {
@@ -913,11 +1121,11 @@
           out += ' ';
           continue;
         }
-        if (ch === '“' || ch === '”') {
-          out += "'";
+        if (ch === '"' && openedWithCurly) {
+          out += '\\"';
           continue;
         }
-        if (ch === '‘' || ch === '’') {
+        if (ch === '“' || ch === '”' || ch === '‘' || ch === '’') {
           out += "'";
           continue;
         }
@@ -937,11 +1145,13 @@
         }
         if (ch === '"') {
           inString = true;
-          out += ch;
+          openedWithCurly = false;
+          out += '"';
           continue;
         }
-        if (ch === '“' || ch === '”') {
+        if (ch === '“') {
           inString = true;
+          openedWithCurly = true;
           out += '"';
           continue;
         }
@@ -953,10 +1163,16 @@
       }
     }
 
-    // Remove trailing commas before ] or }
-    out = out.replace(/,\s*([}\]])/g, '$1');
-    // Quote unquoted object keys safely after { or ,
-    out = out.replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)/g, '$1"$2"$3');
+    // Remove trailing commas ONLY outside double-quoted strings
+    out = out.replace(
+      /"(?:\\.|[^"\\])*"|,\s*([}\]])/g,
+      (match, closer) => (closer ? closer : match)
+    );
+    // Quote unquoted object keys ONLY outside double-quoted strings
+    out = out.replace(
+      /"(?:\\.|[^"\\])*"|([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)/g,
+      (match, prefix, key, suffix) => (key ? `${prefix}"${key}"${suffix}` : match)
+    );
     return out.trim();
   }
 
@@ -1317,7 +1533,10 @@ ${metaLine}
   },
   "pronunciation": {
     "hangul": "casual 예문의 연음을 반영한 한글 발음 표기",
-    "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장"
+    "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장",
+    "visual": [
+      { "text": "단어", "ko": "한글", "role": "reduced|normal|stress", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
+    ]
   },
   "grammarNote": "뉘앙스·문법 활용 포인트 한국어 1~2문장",
   "keywords": ["소문자 원형", "시제/변형 형태들"]
@@ -1512,7 +1731,10 @@ ${text}
   },
   "pronunciation": {
     "hangul": "casual 예문의 연음을 반영한 한글 발음 표기",
-    "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장"
+    "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장",
+    "visual": [
+      { "text": "단어", "ko": "한글", "role": "reduced|normal|stress", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
+    ]
   },
   "grammarNote": "뉘앙스·문법 활용 포인트 한국어 1~2문장",
   "keywords": ["소문자 원형", "시제/변형 형태들"]
@@ -1589,6 +1811,8 @@ ${text}
     extractExpressionsFromText,
     extractExpressionsFromTitle,
     buildFallbackExpression,
+    buildVisualPronunciation,
+    sanitizePronVisual,
     parseLooseJsonArray,
     removeTimestamps,
     cleanTranscriptText,

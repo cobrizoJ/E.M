@@ -601,6 +601,24 @@
     const tip =
       String(rawPron.tip || '').trim() ||
       '원어민 TTS(0.75x / 1.0x)와 YouGlish·YouTube 링크로 실제 강세와 연음을 따라 말해 보세요.';
+    const visual = Array.isArray(rawPron.visual)
+      ? rawPron.visual
+          .filter((t) => t && typeof t === 'object' && String(t.text || '').trim())
+          .map((t) => ({
+            text: String(t.text || '').trim(),
+            ko: String(t.ko || '').trim(),
+            role:
+              t.role === 'stress' || t.role === 'reduced' ? t.role : 'normal',
+            stressPart: String(t.stressPart || '').trim(),
+            koStressPart: String(t.koStressPart || '').trim(),
+            linkNext: Boolean(t.linkNext),
+            pitch:
+              t.pitch === 'rise-fall' || t.pitch === 'rise' || t.pitch === 'fall'
+                ? t.pitch
+                : 'none',
+            label: String(t.label || '').trim()
+          }))
+      : null;
 
     const rawKeywords = Array.isArray(src.keywords)
       ? src.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
@@ -635,7 +653,8 @@
       },
       pronunciation: {
         hangul,
-        tip
+        tip,
+        ...(visual && visual.length ? { visual } : {})
       },
       grammarNote:
         String(src.grammarNote || '').trim() ||

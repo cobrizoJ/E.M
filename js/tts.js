@@ -8,6 +8,7 @@
   let currentBtn = null;
   let cachedVoices = [];
   let queueSession = null;
+  let rhythmSession = null;
 
   function loadVoices() {
     if (!('speechSynthesis' in window)) return [];
@@ -74,6 +75,12 @@
       if (queueSession.gapTimer) clearTimeout(queueSession.gapTimer);
       queueSession = null;
     }
+    if (rhythmSession) {
+      rhythmSession.cancelled = true;
+      if (rhythmSession.gapTimer) clearTimeout(rhythmSession.gapTimer);
+      if (typeof rhythmSession.onStop === 'function') rhythmSession.onStop();
+      rhythmSession = null;
+    }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -83,7 +90,7 @@
     }
   }
 
-  function speak(text, rate, btnEl, voiceURI) {
+  function speak(text, rate, btnEl, voiceURI, callbacks = {}) {
     if (!('speechSynthesis' in window)) {
       alert('이 브라우저는 음성 합성(Web Speech API)을 지원하지 않습니다.');
       return;
@@ -98,24 +105,111 @@
     if (voice) utterance.voice = voice;
     utterance.lang = voice?.lang || 'en-US';
     utterance.rate = rate || 1.0;
-    utterance.pitch = 1.0;
+    utterance.pitch = typeof callbacks.pitch === 'number' ? callbacks.pitch : 1.0;
 
     if (btnEl) {
       currentBtn = btnEl;
       btnEl.classList.add('playing');
     }
 
+    if (typeof callbacks.onStart === 'function') {
+      callbacks.onStart();
+    }
+
     utterance.onend = () => {
       if (btnEl) btnEl.classList.remove('playing');
       if (currentBtn === btnEl) currentBtn = null;
+      if (typeof callbacks.onEnd === 'function') callbacks.onEnd();
     };
 
     utterance.onerror = () => {
       if (btnEl) btnEl.classList.remove('playing');
       if (currentBtn === btnEl) currentBtn = null;
+      if (typeof callbacks.onEnd === 'function') callbacks.onEnd();
     };
 
     window.speechSynthesis.speak(utterance);
+  }
+
+  /**
+   * Play visual pronunciation segments sequentially with stress/reduction rate & pitch.
+   * segments: [{ text, rateMultiplier, pitch }]
+   */
+  function playRhythm(segments, options = {}) {
+    if (!('speechSynthesis' in window)) {
+      alert('이 브라우저는 음성 합성(Web Speech API)을 지원하지 않습니다.');
+      return;
+    }
+    const list = (Array.isArray(segments) ? segments : []).filter(
+      (s) => s && normalizeSpeechText(s.text)
+    );
+    if (!list.length) return;
+
+    const btnEl = options.btnEl || null;
+    const wasSamePlaying = btnEl && currentBtn === btnEl && btnEl.classList.contains('playing');
+    stop();
+    if (wasSamePlaying) return;
+
+    if (btnEl) {
+      currentBtn = btnEl;
+      btnEl.classList.add('playing');
+    }
+
+    const session = {
+      cancelled: false,
+      index: 0,
+      gapTimer: null,
+      baseRate: options.rate || 1.0,
+      voiceURI: options.voiceURI || '',
+      onSegmentStart: options.onSegmentStart || (() => {}),
+      onSegmentEnd: options.onSegmentEnd || (() => {}),
+      onComplete: options.onComplete || (() => {}),
+      onStop: options.onStop || (() => {})
+    };
+    rhythmSession = session;
+
+    function nextSegment() {
+      if (session.cancelled) return;
+      if (session.index >= list.length) {
+        rhythmSession = null;
+        if (btnEl) btnEl.classList.remove('playing');
+        if (currentBtn === btnEl) currentBtn = null;
+        session.onComplete();
+        return;
+      }
+
+      const idx = session.index;
+      const seg = list[idx];
+      const text = normalizeSpeechText(seg.text);
+      session.onSegmentStart(idx, seg);
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = pickEnglishVoice(session.voiceURI);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang || 'en-US';
+      const mult = typeof seg.rateMultiplier === 'number' ? seg.rateMultiplier : 1.0;
+      utterance.rate = Math.max(0.55, Math.min(1.6, session.baseRate * mult));
+      utterance.pitch = typeof seg.pitch === 'number' ? seg.pitch : 1.0;
+
+      utterance.onend = () => {
+        if (session.cancelled) return;
+        session.onSegmentEnd(idx, seg);
+        session.index += 1;
+        const gap = typeof seg.gapMs === 'number' ? seg.gapMs : 45;
+        session.gapTimer = setTimeout(nextSegment, gap);
+      };
+
+      utterance.onerror = () => {
+        if (session.cancelled) return;
+        session.onSegmentEnd(idx, seg);
+        session.index += 1;
+        session.gapTimer = setTimeout(nextSegment, 40);
+      };
+
+      window.speechSynthesis.speak(utterance);
+    }
+
+    nextSegment();
   }
 
   /**
@@ -226,6 +320,7 @@
   window.VloglishTTS = {
     getEnglishVoices,
     speak,
+    playRhythm,
     stop,
     playQueue,
     pauseQueue,

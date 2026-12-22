@@ -519,6 +519,147 @@
       startNewQuiz({ keepSame: false });
     });
 
+    const buildPitchSvg = (pitchType) => {
+      if (!pitchType || pitchType === 'none') return '';
+      if (pitchType === 'rise') {
+        return '<svg class="pv-pitch-svg" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M4,18 C34,16 66,4 96,4" /></svg>';
+      }
+      if (pitchType === 'fall') {
+        return '<svg class="pv-pitch-svg" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M4,6 C34,4 66,18 96,17" /></svg>';
+      }
+      return '<svg class="pv-pitch-svg" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d="M4,17 C24,2 46,2 64,15 C78,21 90,19 96,16" /></svg>';
+    };
+
+    const renderHighlightedSyllable = (fullText, highlightPart, hlClass, restClass) => {
+      const text = String(fullText || '');
+      const part = String(highlightPart || '');
+      if (!text) return '';
+      if (!part) return `<span class="${hlClass}">${escapeHtml(text)}</span>`;
+      const pos = text.toLowerCase().indexOf(part.toLowerCase());
+      if (pos === -1) return `<span class="${hlClass}">${escapeHtml(text)}</span>`;
+      const before = text.slice(0, pos);
+      const match = text.slice(pos, pos + part.length);
+      const after = text.slice(pos + part.length);
+      return `${before ? `<span class="${restClass}">${escapeHtml(before)}</span>` : ''}<span class="${hlClass}">${escapeHtml(match)}</span>${after ? `<span class="${restClass}">${escapeHtml(after)}</span>` : ''}`;
+    };
+
+    const buildPronVisualGuideHtml = (resultIdx, sentence, pronunciation, expression) => {
+      const tokens =
+        Evaluator && typeof Evaluator.buildVisualPronunciation === 'function'
+          ? Evaluator.buildVisualPronunciation(sentence, pronunciation, expression)
+          : [];
+      if (!tokens.length) return '';
+
+      const runs = [];
+      let i = 0;
+      while (i < tokens.length) {
+        const lbl = tokens[i].label || '';
+        if (lbl) {
+          const groupTokens = [];
+          while (i < tokens.length && (tokens[i].label || '') === lbl) {
+            groupTokens.push({ token: tokens[i], index: i });
+            i++;
+          }
+          runs.push({ type: 'group', label: lbl, items: groupTokens });
+        } else {
+          runs.push({ type: 'single', token: tokens[i], index: i });
+          i++;
+        }
+      }
+
+      const renderSingleToken = (t, tIdx) => {
+        const roleClass =
+          t.role === 'stress'
+            ? 'is-stress'
+            : t.role === 'reduced'
+            ? 'is-reduced'
+            : 'is-normal';
+        const enHtml =
+          t.role === 'stress'
+            ? renderHighlightedSyllable(t.text, t.stressPart, 'pv-stress-hl', 'pv-stress-rest')
+            : escapeHtml(t.text);
+        const koHtml = t.ko
+          ? t.role === 'stress'
+            ? renderHighlightedSyllable(t.ko, t.koStressPart, 'pv-ko-hl', 'pv-ko-rest')
+            : escapeHtml(t.ko)
+          : '';
+        const speakPhrase =
+          t.linkNext && tokens[tIdx + 1] ? `${t.text} ${tokens[tIdx + 1].text}` : t.text;
+        const pitchSvg = t.role === 'stress' ? buildPitchSvg(t.pitch) : '';
+        const liaisonSvg = t.linkNext
+          ? '<svg class="pv-liaison-arc" viewBox="0 0 44 14" aria-hidden="true"><path d="M3,3 Q22,15 41,3" /></svg>'
+          : '';
+
+        return `
+          <button type="button" class="pv-token ${roleClass}" data-pv-idx="${tIdx}" data-pv-speak="${escapeHtml(speakPhrase)}" data-pv-rate="${t.role === 'reduced' ? '1.05' : '0.92'}" title="클릭해서 이 구간 발음 듣기">
+            <span class="pv-pitch-slot">${pitchSvg}</span>
+            <span class="pv-en">${enHtml}</span>
+            <span class="pv-liaison-slot">${liaisonSvg}</span>
+            <span class="pv-ko">${koHtml}</span>
+          </button>
+        `;
+      };
+
+      const flowHtml = runs
+        .map((run) => {
+          if (run.type === 'single') {
+            return renderSingleToken(run.token, run.index);
+          }
+          const groupText = run.items.map((x) => x.token.text).join(' ');
+          return `
+            <div class="pv-group">
+              <button type="button" class="pv-callout" data-pv-speak="${escapeHtml(groupText)}" data-pv-rate="1.05" title="가속/약화 구간만 듣기">
+                <span class="pv-callout-pill">${escapeHtml(run.label)}</span>
+                <span class="pv-callout-arrow"></span>
+                <span class="pv-bracket"></span>
+              </button>
+              <div class="pv-group-tokens">
+                ${run.items.map((x) => renderSingleToken(x.token, x.index)).join('')}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      const segmentChips = [];
+      runs.forEach((run) => {
+        if (run.type === 'group') {
+          const txt = run.items.map((x) => x.token.text).join(' ');
+          segmentChips.push({ label: run.label.replace(/\s*\(.*?\)/, ''), text: txt, rate: 1.05 });
+        }
+      });
+      const stressedWords = tokens.filter((t) => t.role === 'stress').map((t) => t.text);
+      if (stressedWords.length) {
+        segmentChips.push({ label: '강조 구간', text: stressedWords.join(' '), rate: 0.9 });
+      }
+
+      return `
+        <div class="pron-visual-card" data-pv-card="${resultIdx}">
+          <div class="pv-toolbar">
+            <span class="pv-badge">🎬 원어민 강세·연음 리듬</span>
+            <div class="pv-actions">
+              <button type="button" class="pv-play-btn is-rhythm" data-pv-rhythm="${resultIdx}">🎯 리듬 재생</button>
+              <button type="button" class="pv-play-btn" data-pv-tts="${escapeHtml(sentence)}" data-rate="0.75">🐢 0.75x</button>
+              <button type="button" class="pv-play-btn" data-pv-tts="${escapeHtml(sentence)}" data-rate="1.0">🔊 1.0x</button>
+            </div>
+          </div>
+          <div class="pv-stage">
+            <div class="pv-flow">${flowHtml}</div>
+          </div>
+          ${
+            segmentChips.length
+              ? `<div class="pv-segment-bar">${segmentChips
+                  .map(
+                    (c) =>
+                      `<button type="button" class="pv-seg-chip" data-pv-speak="${escapeHtml(c.text)}" data-pv-rate="${c.rate}">▶ ${escapeHtml(c.label)}: "${escapeHtml(c.text)}"</button>`
+                  )
+                  .join('')}</div>`
+              : ''
+          }
+        </div>
+      `;
+    };
+
     el.feedbackList.innerHTML = state.results
       .map((res, idx) => {
         const item = state.currentQuiz[idx];
@@ -601,8 +742,9 @@
                 <h5>🧠 문법·어휘·뉘앙스 맞춤 피드백</h5>
                 <p>${escapeHtml(res.feedback)}</p>
               </div>
-              <div class="panel-box">
+              <div class="panel-box pron-panel">
                 <h5>🎙️ 원어민 연음 가이드</h5>
+                ${buildPronVisualGuideHtml(idx, res.recommendedCasual, res.pronunciation, item.expression)}
                 <span class="hangul-pron">[ ${escapeHtml(res.pronunciation.hangul)} ]</span>
                 <p>${escapeHtml(res.pronunciation.tip)}</p>
               </div>
@@ -620,15 +762,94 @@
       .join('');
 
     // Wire TTS buttons
-    el.feedbackList.querySelectorAll('[data-tts]').forEach((btn) => {
+    el.feedbackList.querySelectorAll('[data-tts], [data-pv-tts]').forEach((btn) => {
       btn.addEventListener('click', () => {
         resetReadAloudUI();
         TTS.speak(
-          btn.dataset.tts,
+          btn.dataset.tts || btn.dataset.pvTts,
           parseFloat(btn.dataset.rate),
           btn,
           el.raVoiceSelect.value
         );
+      });
+    });
+
+    // Wire segment & token click playback inside pronunciation visual guide
+    el.feedbackList.querySelectorAll('[data-pv-speak]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        resetReadAloudUI();
+        const phrase = btn.dataset.pvSpeak;
+        const rate = parseFloat(btn.dataset.pvRate) || 0.95;
+        TTS.speak(phrase, rate, btn, el.raVoiceSelect.value, {
+          onStart: () => btn.classList.add('is-playing-token'),
+          onEnd: () => btn.classList.remove('is-playing-token')
+        });
+      });
+    });
+
+    // Wire rhythm-guided playback button
+    el.feedbackList.querySelectorAll('[data-pv-rhythm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const resIdx = Number(btn.dataset.pvRhythm);
+        const res = state.results[resIdx];
+        const item = state.currentQuiz[resIdx];
+        if (!res || !item) return;
+
+        const tokens =
+          Evaluator && typeof Evaluator.buildVisualPronunciation === 'function'
+            ? Evaluator.buildVisualPronunciation(
+                res.recommendedCasual,
+                res.pronunciation,
+                item.expression
+              )
+            : [];
+        if (!tokens.length) return;
+
+        const cardEl = el.feedbackList.querySelector(`[data-pv-card="${resIdx}"]`);
+        const clearTokenHighlights = () => {
+          if (!cardEl) return;
+          cardEl.querySelectorAll('.is-playing-token').forEach((node) => {
+            node.classList.remove('is-playing-token');
+          });
+        };
+
+        const segments = [];
+        tokens.forEach((t, tIdx) => {
+          const prev = segments[segments.length - 1];
+          if (prev && prev.role === t.role) {
+            prev.text += ' ' + t.text;
+            prev.indices.push(tIdx);
+          } else {
+            segments.push({
+              role: t.role,
+              text: t.text,
+              indices: [tIdx],
+              rateMultiplier: t.role === 'reduced' ? 1.16 : t.role === 'stress' ? 0.9 : 1.0,
+              pitch: t.role === 'reduced' ? 0.94 : t.role === 'stress' ? 1.08 : 1.0,
+              gapMs: 35
+            });
+          }
+        });
+
+        resetReadAloudUI();
+        TTS.playRhythm(segments, {
+          rate: 1.0,
+          voiceURI: el.raVoiceSelect.value,
+          btnEl: btn,
+          onSegmentStart: (segIdx, seg) => {
+            clearTokenHighlights();
+            if (!cardEl || !seg.indices) return;
+            seg.indices.forEach((ti) => {
+              const tokEl = cardEl.querySelector(`[data-pv-idx="${ti}"]`);
+              if (tokEl) tokEl.classList.add('is-playing-token');
+            });
+          },
+          onSegmentEnd: () => {
+            clearTokenHighlights();
+          },
+          onComplete: clearTokenHighlights,
+          onStop: clearTokenHighlights
+        });
       });
     });
 
@@ -1474,7 +1695,10 @@
         },
         pronunciation: {
           hangul,
-          tip: pronTip
+          tip: pronTip,
+          ...(baseData.pronunciation && Array.isArray(baseData.pronunciation.visual)
+            ? { visual: baseData.pronunciation.visual }
+            : {})
         },
         grammarNote:
           baseData.grammarNote ||
@@ -2098,7 +2322,10 @@
             hangul: (item.pronunciation && item.pronunciation.hangul) || expression,
             tip:
               (item.pronunciation && item.pronunciation.tip) ||
-              '원어민 TTS와 YouGlish 링크로 강세와 연음을 따라 말해 보세요.'
+              '원어민 TTS와 YouGlish 링크로 강세와 연음을 따라 말해 보세요.',
+            ...(item.pronunciation && Array.isArray(item.pronunciation.visual)
+              ? { visual: item.pronunciation.visual }
+              : {})
           },
           grammarNote:
             item.grammarNote ||

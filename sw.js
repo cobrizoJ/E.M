@@ -1,4 +1,4 @@
-const CACHE_NAME = 'em-vlog-cache-v2';
+const CACHE_NAME = 'em-vlog-cache-v13';
 
 const PRECACHE_URLS = [
   './',
