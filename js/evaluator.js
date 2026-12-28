@@ -600,7 +600,44 @@
     "there's", "you're", "we're", "they're", "don't", "didn't", "can't", "won't"
   ]);
 
-  function sanitizePronVisual(rawVisual) {
+  function normalizeCompareWord(word) {
+    return String(word || '')
+      .toLowerCase()
+      .replace(/[’‘]/g, "'")
+      .replace(/[^a-z0-9']/g, '');
+  }
+
+  function extractNormalizedWords(text) {
+    return String(text || '')
+      .trim()
+      .split(/\s+/)
+      .map(normalizeCompareWord)
+      .filter(Boolean);
+  }
+
+  function normalizePronRole(rawRole, hasLink) {
+    const r = String(rawRole || '').toLowerCase().trim();
+    if (r === 'stress') return 'stress';
+    if (r === 'weak' || r === 'reduced') return 'weak';
+    if (r === 'link') return 'link';
+    return hasLink ? 'link' : 'normal';
+  }
+
+  function isVisualAlignedWithSentence(tokens, sentence) {
+    const sentenceWords = extractNormalizedWords(sentence);
+    if (!sentenceWords.length) return tokens.length > 0;
+    const visualWords = [];
+    tokens.forEach((t) => {
+      extractNormalizedWords(t.en).forEach((w) => visualWords.push(w));
+    });
+    if (visualWords.length !== sentenceWords.length) return false;
+    for (let i = 0; i < sentenceWords.length; i++) {
+      if (visualWords[i] !== sentenceWords[i]) return false;
+    }
+    return true;
+  }
+
+  function sanitizePronVisual(rawVisual, sentence = '') {
     const arr = Array.isArray(rawVisual)
       ? rawVisual
       : rawVisual && Array.isArray(rawVisual.tokens)
@@ -609,19 +646,22 @@
     if (!arr || !arr.length) return null;
 
     const cleaned = arr
-      .filter((t) => t && typeof t === 'object' && String(t.text || '').trim())
-      .map((t) => {
-        const role =
-          t.role === 'stress' || t.role === 'reduced' ? t.role : 'normal';
+      .filter((t) => t && typeof t === 'object' && String(t.en || t.text || '').trim())
+      .map((t, idx) => {
+        const en = String(t.en || t.text || '').trim();
+        const role = normalizePronRole(t.role, Boolean(t.linkNext) || /\s/.test(en));
+        const stress = typeof t.stress === 'boolean' ? t.stress : role === 'stress';
         const pitch =
           t.pitch === 'rise-fall' || t.pitch === 'rise' || t.pitch === 'fall'
             ? t.pitch
-            : role === 'stress'
+            : stress
             ? 'rise-fall'
             : 'none';
         return {
-          text: String(t.text || '').trim(),
+          id: String(t.id || `pv-${idx}`).trim(),
+          en,
           ko: String(t.ko || '').trim(),
+          stress,
           role,
           stressPart: String(t.stressPart || '').trim(),
           koStressPart: String(t.koStressPart || '').trim(),
@@ -631,7 +671,11 @@
         };
       });
 
-    return cleaned.length ? cleaned : null;
+    if (!cleaned.length) return null;
+    if (sentence && !isVisualAlignedWithSentence(cleaned, sentence)) {
+      return null;
+    }
+    return cleaned;
   }
 
   function guessStressPart(word) {
@@ -650,7 +694,7 @@
     if (!c || !n) return false;
     if (/[,.?!;]$/.test(currWord)) return false;
     const endsConsonant = /[bcdfghjklmnpqrstvwxz]$/.test(c);
-    const startsVowelOrWeak = /^[aeiouy]/.test(n) || /^(him|her|his|have|has|had)$/.test(n);
+    const startsVowelOrWeak = /^[aeiouy]/.test(n) || /^(him|her|his|have|has|had|you|your)$/.test(n);
     return endsConsonant && startsVowelOrWeak;
   }
 
@@ -659,49 +703,117 @@
     const words = rawSentence ? rawSentence.split(/\s+/).filter(Boolean) : [];
     if (!words.length) return [];
 
-    const exprWords = new Set(
-      String(expression || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9\s']/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2)
-    );
+    const exprWordsList = String(expression || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s']/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    const exprWords = new Set(exprWordsList.filter((w) => w.length > 2));
 
-    const tokens = words.map((w, idx) => {
-      const clean = w.replace(/[^a-zA-Z']/g, '').toLowerCase();
-      const isReduced = REDUCED_FUNCTION_WORDS.has(clean) && !exprWords.has(clean);
-      const isExprWord = exprWords.has(clean);
-      const isContent = !isReduced && clean.length >= 3;
-      const role = isReduced
-        ? 'reduced'
-        : isExprWord || (isContent && (idx >= words.length - 2 || clean.length >= 5))
-        ? 'stress'
-        : 'normal';
-      const linkNext = idx < words.length - 1 && shouldLinkWords(w, words[idx + 1]);
+    const hangulRaw = String((pronunciation && pronunciation.hangul) || '')
+      .replace(/[\[\]]/g, '')
+      .trim();
+    const koParts = hangulRaw ? hangulRaw.split(/[\s,]+/).filter(Boolean) : [];
+
+    // Group liaison pairs (e.g. "head out", "reach out", "hang out", "if you")
+    // when Hangul pronunciation has fewer space-separated chunks than English words.
+    const groups = words.map((w) => [w]);
+    const needMerges =
+      koParts.length > 0 && koParts.length < words.length
+        ? words.length - koParts.length
+        : 0;
+
+    if (needMerges > 0) {
+      let mergesDone = 0;
+      const candidates = [];
+      for (let i = 0; i < words.length - 1; i++) {
+        if (shouldLinkWords(words[i], words[i + 1])) {
+          const cNorm = normalizeCompareWord(words[i]);
+          const nNorm = normalizeCompareWord(words[i + 1]);
+          const inExpr = exprWordsList.includes(cNorm) && exprWordsList.includes(nNorm);
+          const isCommonPair =
+            /^(out|up|on|in|off|away|over|down|around|it|you|a|an|to|of)$/.test(nNorm);
+          const priority = (inExpr ? 4 : 0) + (isCommonPair ? 2 : 0) + 1;
+          candidates.push({ idx: i, priority });
+        }
+      }
+      candidates.sort((a, b) => b.priority - a.priority || a.idx - b.idx);
+
+      const mergedIndices = new Set();
+      for (const cand of candidates) {
+        if (mergesDone >= needMerges) break;
+        if (mergedIndices.has(cand.idx) || mergedIndices.has(cand.idx + 1)) continue;
+        mergedIndices.add(cand.idx);
+        mergedIndices.add(cand.idx + 1);
+        mergesDone++;
+      }
+
+      if (mergesDone > 0) {
+        groups.length = 0;
+        for (let i = 0; i < words.length; i++) {
+          if (mergedIndices.has(i) && i + 1 < words.length && mergedIndices.has(i + 1)) {
+            // Check if i was actually paired with i+1 by ensuring i wasn't already second of a pair
+            groups.push([words[i], words[i + 1]]);
+            i++;
+          } else {
+            groups.push([words[i]]);
+          }
+        }
+      }
+    }
+
+    const tokens = groups.map((grp, idx) => {
+      const en = grp.join(' ');
+      const isLinkedGroup = grp.length > 1;
+      const cleanParts = grp.map((w) => w.replace(/[^a-zA-Z']/g, '').toLowerCase());
+      const allReduced = cleanParts.every(
+        (c) => REDUCED_FUNCTION_WORDS.has(c) && !exprWords.has(c)
+      );
+      const hasExprWord = cleanParts.some((c) => exprWords.has(c));
+      const hasContent = cleanParts.some((c) => !REDUCED_FUNCTION_WORDS.has(c) && c.length >= 3);
+
+      let role = 'normal';
+      let stress = false;
+      if (isLinkedGroup) {
+        role = 'link';
+        stress = hasExprWord || hasContent;
+      } else if (allReduced) {
+        role = 'weak';
+      } else if (hasExprWord || (hasContent && (idx >= groups.length - 2 || cleanParts[0].length >= 5))) {
+        role = 'stress';
+        stress = true;
+      }
+
+      const nextFirst = idx < groups.length - 1 ? groups[idx + 1][0] : '';
+      const linkNext = !isLinkedGroup && idx < groups.length - 1 && shouldLinkWords(grp[grp.length - 1], nextFirst);
+
       return {
-        text: w,
+        id: `pv-${idx}`,
+        en,
         ko: '',
+        stress,
         role,
-        stressPart: role === 'stress' ? guessStressPart(w) : '',
+        stressPart: stress ? guessStressPart(en) : '',
         koStressPart: '',
         linkNext,
-        pitch: role === 'stress' ? (idx === words.length - 1 ? 'fall' : 'rise-fall') : 'none',
+        pitch: stress ? (idx === groups.length - 1 ? 'fall' : 'rise-fall') : 'none',
         label: ''
       };
     });
 
-    if (!tokens.some((t) => t.role === 'stress') && tokens.length) {
+    if (!tokens.some((t) => t.stress) && tokens.length) {
       const last = tokens[tokens.length - 1];
-      last.role = 'stress';
+      last.stress = true;
+      if (last.role !== 'link') last.role = 'stress';
       last.pitch = 'rise-fall';
     }
 
     let runStart = -1;
     for (let i = 0; i <= tokens.length; i++) {
-      const isRed = i < tokens.length && tokens[i].role === 'reduced';
-      if (isRed && runStart === -1) {
+      const isWeak = i < tokens.length && tokens[i].role === 'weak';
+      if (isWeak && runStart === -1) {
         runStart = i;
-      } else if (!isRed && runStart !== -1) {
+      } else if (!isWeak && runStart !== -1) {
         const len = i - runStart;
         if (len >= 2) {
           const lbl = runStart === 0 ? '전반부 가속화 (빠르게)' : '약화·빠르게';
@@ -711,26 +823,11 @@
       }
     }
 
-    const hangulRaw = String((pronunciation && pronunciation.hangul) || '')
-      .replace(/[\[\]]/g, '')
-      .trim();
-    const koParts = hangulRaw
-      ? hangulRaw.split(/[\s,]+/).filter(Boolean)
-      : [];
+    // Strict 1:1 Hangul mapping only when token count matches koParts count exactly.
+    // Never use index-ratio slicing, which causes shifted mismatches like "I'm -> 올라잇".
     if (koParts.length === tokens.length) {
       tokens.forEach((t, i) => {
         t.ko = koParts[i];
-      });
-    } else if (koParts.length > 0) {
-      const ratio = koParts.length / tokens.length;
-      tokens.forEach((t, i) => {
-        const start = Math.floor(i * ratio);
-        const end = Math.max(start + 1, Math.floor((i + 1) * ratio));
-        if (i === tokens.length - 1) {
-          t.ko = koParts.slice(start).join(' ');
-        } else if (start < koParts.length) {
-          t.ko = koParts.slice(start, end).join(' ');
-        }
       });
     }
 
@@ -738,7 +835,7 @@
   }
 
   function buildVisualPronunciation(sentence, pronunciation, expression) {
-    const valid = sanitizePronVisual(pronunciation && pronunciation.visual);
+    const valid = sanitizePronVisual(pronunciation && pronunciation.visual, sentence);
     if (valid) return valid;
     return buildVisualPronunciationFallback(sentence, pronunciation, expression);
   }
@@ -763,7 +860,7 @@
 - feedback (문법·어휘·뉘앙스 맞춤 피드백 한국어 2~3문장)
 - hangulPron (연음을 반영한 한글 발음 표기)
 - pronTip (원어민 연음 포인트 팁 한국어 1~2문장)
-- pronVisual (recommendedCasual 문장의 단어별 원어민 강세·약화·연음 시각화 배열. 각 원소: { "text": "단어", "ko": "한글발음", "role": "reduced"|"normal"|"stress", "stressPart": "강세음절(선택)", "koStressPart": "한글강세음절(선택)", "linkNext": true|false, "pitch": "rise-fall"|"rise"|"fall"|"none", "label": "전반부 가속화 (빠르게)" 등 연속 약화구간 라벨(없으면 "") })
+- pronVisual (recommendedCasual 문장의 원어민 강세·약화·연음 1:1 정렬 배열. 연음 구간은 "head out"처럼 한 항목으로 묶고 모든 단어를 순서대로 누락 없이 포함. 각 원소: { "id": "pv-0", "en": "단어 또는 연음그룹", "ko": "정확한 한글발음", "stress": true|false, "role": "stress"|"weak"|"link"|"normal", "stressPart": "강세음절(선택)", "koStressPart": "한글강세음절(선택)", "linkNext": true|false, "pitch": "rise-fall"|"rise"|"fall"|"none", "label": "전반부 가속화 (빠르게)" 등 연속 약화구간 라벨(없으면 "") })
 데이터: ${JSON.stringify(payload)}`;
 
     const { parsed } = await callGeminiJson(systemPrompt, apiKey);
@@ -817,7 +914,7 @@
           {
             role: 'system',
             content:
-              'You are a Vloglish English tutor for Korean learners. Return JSON with key "results" containing an array of 5 objects with keys: id, status ("great"|"good"|"retry"), score (0-100), recommendedCasual, recommendedTextbook, feedback (Korean), hangulPron, pronTip (Korean), pronVisual (array of {text, ko, role: "reduced"|"normal"|"stress", stressPart, koStressPart, linkNext, pitch: "rise-fall"|"rise"|"fall"|"none", label} for recommendedCasual).'
+              'You are a Vloglish English tutor for Korean learners. Return JSON with key "results" containing an array of 5 objects with keys: id, status ("great"|"good"|"retry"), score (0-100), recommendedCasual, recommendedTextbook, feedback (Korean), hangulPron, pronTip (Korean), pronVisual (1:1 aligned array of {id, en, ko, stress, role: "stress"|"weak"|"link"|"normal", stressPart, koStressPart, linkNext, pitch: "rise-fall"|"rise"|"fall"|"none", label} covering all words of recommendedCasual in exact order, grouping liaison pairs like "head out" into one item).'
           },
           { role: 'user', content: JSON.stringify(payload) }
         ]
@@ -1048,12 +1145,14 @@
     "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장",
     "visual": [
       {
-        "text": "casual 예문의 각 단어",
-        "ko": "세로 정렬할 한글 발음",
-        "role": "reduced | normal | stress",
+        "id": "pv-0",
+        "en": "casual 예문의 단어 또는 연음 그룹(예: head out) — 전체 예문 단어와 순서 1:1 일치 필수",
+        "ko": "세로 정렬할 정확한 한글 발음(예: 헤다웃)",
+        "stress": false,
+        "role": "stress | weak | link | normal",
         "stressPart": "강세 음절(선택, 예: Chand)",
         "koStressPart": "한글 강세 음절(선택, 예: 챈~)",
-        "linkNext": true,
+        "linkNext": false,
         "pitch": "rise-fall | rise | fall | none",
         "label": "연속 약화·가속 구간이면 '전반부 가속화 (빠르게)' 등, 없으면 ''"
       }
@@ -1488,8 +1587,15 @@
     };
   }
 
-  function buildBatchExtractionPrompt({ text, count, defaultTag, sourceTitle, sourceUrl }) {
-    const safeCount = Math.max(1, Math.min(12, Number(count) || 5));
+  function buildBatchExtractionPrompt({
+    text,
+    count,
+    defaultTag,
+    sourceTitle,
+    sourceUrl,
+    excludeList = []
+  }) {
+    const safeCount = Math.max(1, Math.min(10, Number(count) || 8));
     const tagHint = String(defaultTag || '유튜브').trim() || '유튜브';
     const metaLine = [
       sourceTitle ? `- 출처 제목: "${sourceTitle}"` : '',
@@ -1498,6 +1604,10 @@
     ]
       .filter(Boolean)
       .join('\n');
+    const excludeLine =
+      Array.isArray(excludeList) && excludeList.length
+        ? `\n5. 이미 추출된 다음 표현들은 중복이므로 제외하고 새로운 표현만 추출해: ${excludeList.slice(-60).join(', ')}`
+        : '';
 
     return `너는 한국인 학습자를 위한 원어민 영어 표현 데이터베이스 편집자야.
 아래 영어 자막/스크립트/기사 본문에서 실제로 등장하는, 원어민이 자주 쓰는 핵심 숙어·구동사·실전 구어체 표현을 최대 ${safeCount}개(본문에 충분하면 ${safeCount}개) 추출해 JSON 배열로만 반환해.
@@ -1506,7 +1616,7 @@
 1. 반드시 아래 본문에 실제로 등장한 표현만 추출해 (본문에 없는 표현을 지어내지 마).
 2. 너무 기초적인 단일 단어(good, very, make 등)보다 학습 가치가 높은 숙어·구동사·실전 콜로케이션·구어체 패턴을 우선 선정해.
 3. 각 항목의 "sourceQuote"에는 해당 표현이 실제로 쓰인 본문 문장(1문장 이내, 간결하게)을 옮겨 적어.
-4. 각 항목의 "examples.casual"과 "examples.textbook"에는 반드시 해당 expression이 포함되도록 작성해.
+4. 각 항목의 "examples.casual"과 "examples.textbook"에는 반드시 해당 expression이 포함되도록 작성해.${excludeLine}
 5. 반드시 유효한 표준 JSON 배열([ ... ])만 출력해. 마크다운 코드블록, 주석(//), 제어문자, 후행 쉼표(,)를 절대 넣지 말고, 문자열 값 안의 인용에는 작은따옴표(')를 사용해.
 
 출처 정보:
@@ -1535,7 +1645,7 @@ ${metaLine}
     "hangul": "casual 예문의 연음을 반영한 한글 발음 표기",
     "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장",
     "visual": [
-      { "text": "단어", "ko": "한글", "role": "reduced|normal|stress", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
+      { "id": "pv-0", "en": "단어 또는 연음그룹", "ko": "한글", "stress": false, "role": "stress|weak|link|normal", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
     ]
   },
   "grammarNote": "뉘앙스·문법 활용 포인트 한국어 1~2문장",
@@ -1629,12 +1739,43 @@ ${text}
     };
   }
 
+  function splitTranscriptIntoChunks(text, maxChunkChars = 2800) {
+    const cleaned = String(text || '').trim();
+    if (!cleaned) return [];
+    if (cleaned.length <= maxChunkChars) return [cleaned];
+
+    const chunks = [];
+    let cursor = 0;
+    while (cursor < cleaned.length) {
+      if (cursor + maxChunkChars >= cleaned.length) {
+        chunks.push(cleaned.slice(cursor).trim());
+        break;
+      }
+      let cut = cleaned.lastIndexOf('\n', cursor + maxChunkChars);
+      if (cut <= cursor + Math.floor(maxChunkChars * 0.5)) {
+        cut = cleaned.lastIndexOf('. ', cursor + maxChunkChars);
+        if (cut > cursor) cut += 1;
+      }
+      if (cut <= cursor + Math.floor(maxChunkChars * 0.5)) {
+        cut = cleaned.lastIndexOf(' ', cursor + maxChunkChars);
+      }
+      if (cut <= cursor) {
+        cut = cursor + maxChunkChars;
+      }
+      const part = cleaned.slice(cursor, cut).trim();
+      if (part) chunks.push(part);
+      cursor = cut;
+    }
+    return chunks.filter(Boolean);
+  }
+
   /**
    * Extract multiple native idioms/phrasal verbs from transcript or web text using the user's AI key.
+   * Supports unlimited ('all') or large counts (>10) via sequential 10-item chunk calls.
    * Never silently invents fake expressions when API key is missing or fails.
    */
   async function extractExpressionsFromText(
-    { text, count = 6, defaultTag = '유튜브', sourceTitle = '', sourceUrl = '' },
+    { text, count = 'all', defaultTag = '유튜브', sourceTitle = '', sourceUrl = '', onProgress = null },
     aiConfig
   ) {
     const lengthInfo = analyzeTranscriptLength(text);
@@ -1655,40 +1796,110 @@ ${text}
 
     const validation = validateAiConfig(aiConfig);
     const targetProvider = validation.provider === 'openai' ? 'openai' : 'gemini';
-    const prompt = buildBatchExtractionPrompt({
-      text: lengthInfo.cleaned,
-      count,
-      defaultTag,
-      sourceTitle,
-      sourceUrl
-    });
+    const isUnlimited = count === 'all' || Number(count) === 0;
+    const targetTotal = isUnlimited ? Infinity : Math.max(1, Number(count) || 10);
 
-    const aiRes =
-      targetProvider === 'gemini'
-        ? await callGeminiJson(prompt, apiKey, {
-            responseSchema: BATCH_EXPRESSION_RESPONSE_SCHEMA,
-            parseMode: 'loose_array',
-            maxOutputTokens: 8192
-          })
-        : await extractExpressionsWithOpenAI(prompt, apiKey);
+    const textChunks = splitTranscriptIntoChunks(lengthInfo.cleaned, 2800);
+    const collected = [];
+    const seen = new Set();
+    let lastModel = '';
+    let anyRecovered = false;
+    const recoveryNotes = [];
 
-    const items = normalizeExtractedBatchItems(aiRes.parsed, { defaultTag, sourceUrl });
-    if (!items.length) {
+    const runSingleChunkCall = async (chunkText, chunkCount, excludeList) => {
+      const prompt = buildBatchExtractionPrompt({
+        text: chunkText,
+        count: chunkCount,
+        defaultTag,
+        sourceTitle,
+        sourceUrl,
+        excludeList
+      });
+
+      const aiRes =
+        targetProvider === 'gemini'
+          ? await callGeminiJson(prompt, apiKey, {
+              responseSchema: BATCH_EXPRESSION_RESPONSE_SCHEMA,
+              parseMode: 'loose_array',
+              maxOutputTokens: 8192
+            })
+          : await extractExpressionsWithOpenAI(prompt, apiKey);
+
+      if (aiRes.model) lastModel = aiRes.model;
+      if (aiRes.recovered) {
+        anyRecovered = true;
+        if (aiRes.recoveryNote) recoveryNotes.push(aiRes.recoveryNote);
+      }
+
+      const items = normalizeExtractedBatchItems(aiRes.parsed, { defaultTag, sourceUrl });
+      let addedCount = 0;
+      for (const item of items) {
+        const key = String(item.expression || '').trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        collected.push(item);
+        addedCount++;
+        if (collected.length >= targetTotal) break;
+      }
+      return addedCount;
+    };
+
+    if (textChunks.length > 1) {
+      // Long transcript: process each text chunk sequentially (up to 10 items per chunk)
+      for (let i = 0; i < textChunks.length; i++) {
+        if (collected.length >= targetTotal) break;
+        const remaining = isUnlimited ? 10 : Math.min(10, targetTotal - collected.length);
+        if (typeof onProgress === 'function') {
+          onProgress({
+            currentChunk: i + 1,
+            totalChunks: textChunks.length,
+            collectedCount: collected.length
+          });
+        }
+        await runSingleChunkCall(
+          textChunks[i],
+          remaining,
+          collected.map((x) => x.expression)
+        );
+      }
+    } else {
+      // Single chunk: if user asked for > 10 or 'all', iterate in rounds of 10 with excludeList
+      const maxRounds = isUnlimited ? 5 : Math.ceil(targetTotal / 10);
+      for (let round = 0; round < maxRounds; round++) {
+        if (collected.length >= targetTotal) break;
+        const remaining = isUnlimited ? 10 : Math.min(10, targetTotal - collected.length);
+        if (typeof onProgress === 'function') {
+          onProgress({
+            currentChunk: round + 1,
+            totalChunks: maxRounds,
+            collectedCount: collected.length
+          });
+        }
+        const added = await runSingleChunkCall(
+          textChunks[0],
+          remaining,
+          collected.map((x) => x.expression)
+        );
+        if (added === 0) break;
+      }
+    }
+
+    if (!collected.length) {
       const emptyErr = new Error(
-        `[Gemini 응답 오류 · 추출 결과 없음] ${targetProvider === 'gemini' ? 'Gemini' : 'OpenAI'}${aiRes.model ? ` (${aiRes.model})` : ''} 호출은 성공했으나 빈 배열([])이 반환되었습니다. 영어 대사/본문인지 확인하거나 더 긴 구간을 붙여넣어 주세요.`
+        `[Gemini 응답 오류 · 추출 결과 없음] ${targetProvider === 'gemini' ? 'Gemini' : 'OpenAI'}${lastModel ? ` (${lastModel})` : ''} 호출은 성공했으나 빈 배열([])이 반환되었습니다. 영어 대사/본문인지 확인하거나 더 긴 구간을 붙여넣어 주세요.`
       );
       emptyErr.errorType = 'empty_result';
-      emptyErr.model = aiRes.model;
+      emptyErr.model = lastModel;
       throw emptyErr;
     }
 
     return {
       mode: targetProvider,
-      model: aiRes.model,
-      recovered: Boolean(aiRes.recovered),
-      recoveryNote: aiRes.recoveryNote || '',
+      model: lastModel,
+      recovered: anyRecovered,
+      recoveryNote: recoveryNotes[0] || '',
       isTitleEstimated: false,
-      items
+      items: collected
     };
   }
 
@@ -1733,7 +1944,7 @@ ${text}
     "hangul": "casual 예문의 연음을 반영한 한글 발음 표기",
     "tip": "원어민 연음·강세 발음 팁 한국어 1~2문장",
     "visual": [
-      { "text": "단어", "ko": "한글", "role": "reduced|normal|stress", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
+      { "id": "pv-0", "en": "단어 또는 연음그룹", "ko": "한글", "stress": false, "role": "stress|weak|link|normal", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
     ]
   },
   "grammarNote": "뉘앙스·문법 활용 포인트 한국어 1~2문장",
@@ -1805,11 +2016,155 @@ ${text}
     };
   }
 
+  /**
+   * Auto-fill missing fields (meaning, casual/textbook examples, pronunciation, prompts)
+   * for Excel/CSV-imported rows in chunks of 8 using the active AI provider.
+   */
+  async function fillMissingExpressionsWithAi(rows, aiConfig, onProgress = null) {
+    const apiKey = cleanApiKey(aiConfig?.apiKey);
+    if (!apiKey) {
+      const keyErr = new Error(
+        '빈 칸 AI 자동 채우기를 사용하려면 ⚙️ 설정에서 Gemini 또는 OpenAI API 키를 먼저 입력해 주세요.'
+      );
+      keyErr.errorType = 'missing_key';
+      throw keyErr;
+    }
+
+    const validation = validateAiConfig(aiConfig);
+    const targetProvider = validation.provider === 'openai' ? 'openai' : 'gemini';
+    const list = Array.isArray(rows) ? rows : [];
+    const targetIndices = [];
+
+    list.forEach((row, idx) => {
+      if (!row || !String(row.expression || '').trim()) return;
+      const missingMeaning = !String(row.meaning || '').trim();
+      const missingCasual = !String((row.examples && row.examples.casual) || '').trim();
+      if (missingMeaning || missingCasual) {
+        targetIndices.push(idx);
+      }
+    });
+
+    if (!targetIndices.length) {
+      return { filledCount: 0, model: '', mode: targetProvider, items: list };
+    }
+
+    const CHUNK_SIZE = 8;
+    const totalChunks = Math.ceil(targetIndices.length / CHUNK_SIZE);
+    let filledCount = 0;
+    let lastModel = '';
+
+    for (let c = 0; c < totalChunks; c++) {
+      const chunkIndices = targetIndices.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+      const chunkInputs = chunkIndices.map((idx) => {
+        const r = list[idx];
+        return {
+          expression: r.expression,
+          meaning: String(r.meaning || '').trim(),
+          level: r.level === 'beginner' ? 'beginner' : 'intermediate',
+          contextTag: String(r.contextTag || '일상').trim() || '일상',
+          casualExample: String((r.examples && r.examples.casual) || '').trim(),
+          textbookExample: String((r.examples && r.examples.textbook) || '').trim(),
+          konglish: String(r.konglish || '').trim()
+        };
+      });
+
+      if (typeof onProgress === 'function') {
+        onProgress({
+          currentChunk: c + 1,
+          totalChunks,
+          filledCount,
+          totalTargets: targetIndices.length
+        });
+      }
+
+      const prompt = `너는 한국인 학습자를 위한 원어민 영어 표현 데이터베이스 편집자야.
+아래 입력 목록의 각 영어 표현에 대해 비어 있는 학습 데이터(뜻, 예문, 콩글리시, 영작 미션, 원어민 연음/한글발음, 문법 노트)를 채워 JSON 배열로만 반환해.
+이미 입력값에 meaning이나 casualExample 등이 채워져 있다면 그 의미를 존중하고 비어 있는 항목을 보완해.
+반드시 유효한 표준 JSON 배열([ ... ])만 출력해 (마크다운 코드블록 금지).
+
+입력 목록:
+${JSON.stringify(chunkInputs)}
+
+배열 각 원소 스키마:
+{
+  "expression": "입력과 동일한 표현",
+  "ipa": "/.../",
+  "meaning": "자연스러운 한국어 뜻",
+  "level": "beginner" 또는 "intermediate",
+  "konglish": "직역 콩글리시 표현 (짧게)",
+  "contextTag": "상황 태그",
+  "contextDesc": "원어민 사용 맥락 한국어 1문장",
+  "prompts": ["영작 미션 1", "응용 영작 미션 2"],
+  "examples": {
+    "casual": "자연스러운 구어체 예문 (expression 포함)",
+    "textbook": "뉴스/교재 스타일 예문 (expression 포함)",
+    "casualAlt": "응용 구어체 예문 (expression 포함)"
+  },
+  "pronunciation": {
+    "hangul": "casual 예문의 연음을 반영한 한글 발음",
+    "tip": "연음·강세 발음 팁 한국어 1~2문장",
+    "visual": [
+      { "id": "pv-0", "en": "단어 또는 연음그룹", "ko": "한글", "stress": false, "role": "stress|weak|link|normal", "stressPart": "", "koStressPart": "", "linkNext": false, "pitch": "rise-fall|none", "label": "" }
+    ]
+  },
+  "grammarNote": "문법·뉘앙스 포인트 한국어 1~2문장",
+  "keywords": ["소문자 원형", "변형 형태들"]
+}`;
+
+      const aiRes =
+        targetProvider === 'gemini'
+          ? await callGeminiJson(prompt, apiKey, {
+              responseSchema: BATCH_EXPRESSION_RESPONSE_SCHEMA,
+              parseMode: 'loose_array',
+              maxOutputTokens: 8192
+            })
+          : await extractExpressionsWithOpenAI(prompt, apiKey);
+
+      if (aiRes.model) lastModel = aiRes.model;
+      const generatedArr = Array.isArray(aiRes.parsed)
+        ? aiRes.parsed
+        : aiRes.parsed && Array.isArray(aiRes.parsed.expressions)
+        ? aiRes.parsed.expressions
+        : [];
+
+      const byExpr = new Map();
+      generatedArr.forEach((g) => {
+        if (g && g.expression) {
+          byExpr.set(String(g.expression).trim().toLowerCase(), g);
+        }
+      });
+
+      chunkIndices.forEach((rowIdx, pos) => {
+        const orig = list[rowIdx];
+        const inp = chunkInputs[pos];
+        const g = byExpr.get(inp.expression.toLowerCase()) || generatedArr[pos] || null;
+        if (!g) return;
+        const merged = mergeGeneratedExpression(inp, g);
+        list[rowIdx] = {
+          ...orig,
+          ...merged,
+          sourceUrl: orig.sourceUrl || '',
+          sourceQuote: orig.sourceQuote || '',
+          _needsAiFill: false
+        };
+        filledCount++;
+      });
+    }
+
+    return {
+      filledCount,
+      model: lastModel,
+      mode: targetProvider,
+      items: list
+    };
+  }
+
   window.VloglishEvaluator = {
     evaluateQuiz,
     generateExpressionData,
     extractExpressionsFromText,
     extractExpressionsFromTitle,
+    fillMissingExpressionsWithAi,
     buildFallbackExpression,
     buildVisualPronunciation,
     sanitizePronVisual,

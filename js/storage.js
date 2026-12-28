@@ -603,21 +603,35 @@
       '원어민 TTS(0.75x / 1.0x)와 YouGlish·YouTube 링크로 실제 강세와 연음을 따라 말해 보세요.';
     const visual = Array.isArray(rawPron.visual)
       ? rawPron.visual
-          .filter((t) => t && typeof t === 'object' && String(t.text || '').trim())
-          .map((t) => ({
-            text: String(t.text || '').trim(),
-            ko: String(t.ko || '').trim(),
-            role:
-              t.role === 'stress' || t.role === 'reduced' ? t.role : 'normal',
-            stressPart: String(t.stressPart || '').trim(),
-            koStressPart: String(t.koStressPart || '').trim(),
-            linkNext: Boolean(t.linkNext),
-            pitch:
-              t.pitch === 'rise-fall' || t.pitch === 'rise' || t.pitch === 'fall'
-                ? t.pitch
-                : 'none',
-            label: String(t.label || '').trim()
-          }))
+          .filter((t) => t && typeof t === 'object' && String(t.en || t.text || '').trim())
+          .map((t, idx) => {
+            const en = String(t.en || t.text || '').trim();
+            const rawRole = String(t.role || '').toLowerCase().trim();
+            const role =
+              rawRole === 'stress'
+                ? 'stress'
+                : rawRole === 'weak' || rawRole === 'reduced'
+                ? 'weak'
+                : rawRole === 'link'
+                ? 'link'
+                : 'normal';
+            const stress = typeof t.stress === 'boolean' ? t.stress : role === 'stress';
+            return {
+              id: String(t.id || `pv-${idx}`).trim(),
+              en,
+              ko: String(t.ko || '').trim(),
+              stress,
+              role,
+              stressPart: String(t.stressPart || '').trim(),
+              koStressPart: String(t.koStressPart || '').trim(),
+              linkNext: Boolean(t.linkNext),
+              pitch:
+                t.pitch === 'rise-fall' || t.pitch === 'rise' || t.pitch === 'fall'
+                  ? t.pitch
+                  : 'none',
+              label: String(t.label || '').trim()
+            };
+          })
       : null;
 
     const rawKeywords = Array.isArray(src.keywords)
@@ -847,6 +861,120 @@
         ok: true,
         synced: false,
         expression: normalized,
+        expressions: updatedCache,
+        error: err.message
+      };
+    }
+  }
+
+  /**
+   * Batch-add multiple shared expressions to local cache immediately and POST to Google Sheet
+   * in chunks using action: 'add_expressions_batch'.
+   */
+  async function addSharedExpressionsBatch(items, createdBy, onProgress) {
+    const safeCreatedBy =
+      String(createdBy || getActiveUser() || '익명').trim() || '익명';
+    const cached = getCachedSharedExpressions();
+    const list = Array.isArray(items) ? items : [];
+    const now = Date.now();
+
+    const normalizedList = [];
+    const seen = new Set();
+    let offset = 0;
+
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue;
+      const normalized = normalizeSharedExpression(
+        {
+          ...raw,
+          isCustom: true,
+          createdBy: safeCreatedBy,
+          createdAt: now + offset
+        },
+        cached.length + offset
+      );
+      if (!normalized) continue;
+      const lower = normalized.expression.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      normalizedList.push(normalized);
+      offset++;
+    }
+
+    if (!normalizedList.length) {
+      return { ok: false, error: '저장할 유효한 표현 데이터가 없습니다.' };
+    }
+
+    const incomingKeys = new Set(
+      normalizedList.map((item) => item.expression.toLowerCase())
+    );
+    const updatedCache = saveCachedSharedExpressions([
+      ...cached.filter((item) => !incomingKeys.has(item.expression.toLowerCase())),
+      ...normalizedList
+    ]);
+
+    const url = getWebAppUrl();
+    if (!url) {
+      return {
+        ok: true,
+        synced: false,
+        count: normalizedList.length,
+        expressions: updatedCache,
+        reason: 'no_url'
+      };
+    }
+
+    const CHUNK_SIZE = 35;
+    const total = normalizedList.length;
+    const totalChunks = Math.ceil(total / CHUNK_SIZE);
+    let savedSoFar = 0;
+
+    try {
+      for (let c = 0; c < totalChunks; c++) {
+        const chunk = normalizedList.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+        const body = JSON.stringify({
+          action: 'add_expressions_batch',
+          expressions: chunk,
+          createdBy: safeCreatedBy
+        });
+
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          redirect: 'follow',
+          headers: {
+            'Content-Type': 'text/plain;charset=utf-8'
+          },
+          body
+        });
+
+        savedSoFar += chunk.length;
+        if (typeof onProgress === 'function') {
+          onProgress({
+            saved: savedSoFar,
+            total,
+            chunkIndex: c + 1,
+            totalChunks
+          });
+        }
+
+        if (c < totalChunks - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 180));
+        }
+      }
+
+      setLastSyncAt(Date.now());
+      return {
+        ok: true,
+        synced: true,
+        count: normalizedList.length,
+        expressions: updatedCache
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        synced: false,
+        count: normalizedList.length,
         expressions: updatedCache,
         error: err.message
       };
@@ -1138,6 +1266,7 @@
     getCachedSharedExpressions,
     fetchSharedExpressions,
     addSharedExpression,
+    addSharedExpressionsBatch,
     normalizeSharedExpression,
     parseYouTubeVideoId,
     fetchYouTubeOembed,

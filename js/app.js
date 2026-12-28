@@ -153,8 +153,17 @@
     confirmSaveDraftBtn: document.getElementById('confirmSaveDraftBtn'),
     addModeSingleBtn: document.getElementById('addModeSingleBtn'),
     addModeBatchBtn: document.getElementById('addModeBatchBtn'),
+    addModeExcelBtn: document.getElementById('addModeExcelBtn'),
     addExprSinglePane: document.getElementById('addExprSinglePane'),
     addExprBatchPane: document.getElementById('addExprBatchPane'),
+    addExprExcelPane: document.getElementById('addExprExcelPane'),
+    downloadCsvTemplateBtn: document.getElementById('downloadCsvTemplateBtn'),
+    excelDropzone: document.getElementById('excelDropzone'),
+    excelFileInput: document.getElementById('excelFileInput'),
+    selectExcelFileBtn: document.getElementById('selectExcelFileBtn'),
+    excelParseStatus: document.getElementById('excelParseStatus'),
+    cancelExcelBtn: document.getElementById('cancelExcelBtn'),
+    batchAiFillBtn: document.getElementById('batchAiFillBtn'),
     batchStepPill1: document.getElementById('batchStepPill1'),
     batchStepPill2: document.getElementById('batchStepPill2'),
     batchExprStep1: document.getElementById('batchExprStep1'),
@@ -543,7 +552,28 @@
       return `${before ? `<span class="${restClass}">${escapeHtml(before)}</span>` : ''}<span class="${hlClass}">${escapeHtml(match)}</span>${after ? `<span class="${restClass}">${escapeHtml(after)}</span>` : ''}`;
     };
 
-    const buildPronVisualGuideHtml = (resultIdx, sentence, pronunciation, expression) => {
+    const parseYouTubeStartSeconds = (rawUrl) => {
+      try {
+        const u = new URL(String(rawUrl || '').trim());
+        const t = u.searchParams.get('t') || u.searchParams.get('start') || '';
+        if (!t) return 0;
+        if (/^\d+$/.test(t)) return Number(t);
+        const m = t.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i);
+        if (!m) return 0;
+        return (Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+      } catch {
+        return 0;
+      }
+    };
+
+    const formatSecondsLabel = (sec) => {
+      if (!sec || sec <= 0) return '';
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}:${String(s).padStart(2, '0')}`;
+    };
+
+    const buildPronVisualGuideHtml = (resultIdx, sentence, pronunciation, expression, item = null) => {
       const tokens =
         Evaluator && typeof Evaluator.buildVisualPronunciation === 'function'
           ? Evaluator.buildVisualPronunciation(sentence, pronunciation, expression)
@@ -568,30 +598,37 @@
       }
 
       const renderSingleToken = (t, tIdx) => {
+        const role = t.role || 'normal';
+        const isStress = Boolean(t.stress) || role === 'stress';
         const roleClass =
-          t.role === 'stress'
+          role === 'stress'
             ? 'is-stress'
-            : t.role === 'reduced'
-            ? 'is-reduced'
+            : role === 'weak' || role === 'reduced'
+            ? 'is-weak'
+            : role === 'link'
+            ? 'is-link'
             : 'is-normal';
-        const enHtml =
-          t.role === 'stress'
-            ? renderHighlightedSyllable(t.text, t.stressPart, 'pv-stress-hl', 'pv-stress-rest')
-            : escapeHtml(t.text);
+        const enText = t.en || t.text || '';
+        const enHtml = isStress
+          ? renderHighlightedSyllable(enText, t.stressPart, 'pv-stress-hl', 'pv-stress-rest')
+          : escapeHtml(enText);
         const koHtml = t.ko
-          ? t.role === 'stress'
+          ? isStress
             ? renderHighlightedSyllable(t.ko, t.koStressPart, 'pv-ko-hl', 'pv-ko-rest')
             : escapeHtml(t.ko)
           : '';
         const speakPhrase =
-          t.linkNext && tokens[tIdx + 1] ? `${t.text} ${tokens[tIdx + 1].text}` : t.text;
-        const pitchSvg = t.role === 'stress' ? buildPitchSvg(t.pitch) : '';
-        const liaisonSvg = t.linkNext
-          ? '<svg class="pv-liaison-arc" viewBox="0 0 36 12" aria-hidden="true"><path d="M3,2 Q18,12 33,2" /></svg>'
-          : '';
+          t.linkNext && tokens[tIdx + 1]
+            ? `${enText} ${tokens[tIdx + 1].en || tokens[tIdx + 1].text || ''}`
+            : enText;
+        const pitchSvg = isStress ? buildPitchSvg(t.pitch) : '';
+        const liaisonSvg =
+          t.linkNext || role === 'link'
+            ? '<svg class="pv-liaison-arc" viewBox="0 0 36 12" aria-hidden="true"><path d="M3,2 Q18,12 33,2" /></svg>'
+            : '';
 
         return `
-          <button type="button" class="pv-token ${roleClass}" data-pv-idx="${tIdx}" data-pv-speak="${escapeHtml(speakPhrase)}" data-pv-rate="${t.role === 'reduced' ? '1.05' : '0.92'}" title="클릭해서 이 구간 발음 듣기">
+          <button type="button" class="pv-token ${roleClass}${isStress && role === 'link' ? ' is-stress' : ''}" data-pv-id="${escapeHtml(t.id || `pv-${tIdx}`)}" data-pv-idx="${tIdx}" data-pv-speak="${escapeHtml(speakPhrase)}" data-pv-rate="${role === 'weak' || role === 'reduced' ? '1.12' : '0.92'}" title="클릭해서 이 구간 발음 듣기">
             <span class="pv-pitch-slot">${pitchSvg}</span>
             <span class="pv-en">${enHtml}</span>
             <span class="pv-liaison-slot">${liaisonSvg}</span>
@@ -605,10 +642,10 @@
           if (run.type === 'single') {
             return renderSingleToken(run.token, run.index);
           }
-          const groupText = run.items.map((x) => x.token.text).join(' ');
+          const groupText = run.items.map((x) => x.token.en || x.token.text || '').join(' ');
           return `
             <div class="pv-group">
-              <button type="button" class="pv-callout" data-pv-speak="${escapeHtml(groupText)}" data-pv-rate="1.05" title="가속/약화 구간만 듣기">
+              <button type="button" class="pv-callout" data-pv-speak="${escapeHtml(groupText)}" data-pv-rate="1.1" title="가속/약화 구간만 듣기">
                 <span class="pv-callout-pill">${escapeHtml(run.label)}</span>
                 <span class="pv-callout-arrow"></span>
                 <span class="pv-bracket"></span>
@@ -624,23 +661,40 @@
       const segmentChips = [];
       runs.forEach((run) => {
         if (run.type === 'group') {
-          const txt = run.items.map((x) => x.token.text).join(' ');
-          segmentChips.push({ label: run.label.replace(/\s*\(.*?\)/, ''), text: txt, rate: 1.05 });
+          const txt = run.items.map((x) => x.token.en || x.token.text || '').join(' ');
+          segmentChips.push({ label: run.label.replace(/\s*\(.*?\)/, ''), text: txt, rate: 1.1 });
         }
       });
-      const stressedWords = tokens.filter((t) => t.role === 'stress').map((t) => t.text);
+      const stressedWords = tokens
+        .filter((t) => Boolean(t.stress) || t.role === 'stress')
+        .map((t) => t.en || t.text || '')
+        .filter(Boolean);
       if (stressedWords.length) {
         segmentChips.push({ label: '강조 구간', text: stressedWords.join(' '), rate: 0.9 });
       }
+
+      const exprStr = String(expression || '').trim();
+      const youglishUrl = `https://youglish.com/pronounce/${encodeURIComponent(exprStr)}/english`;
+      const vloglishUrl = `https://vloglish.homes/?q=${encodeURIComponent(exprStr)}`;
+      const sourceUrl = item && item.sourceUrl ? String(item.sourceUrl).trim() : '';
+      const ytVideoId =
+        sourceUrl && Storage && typeof Storage.parseYouTubeVideoId === 'function'
+          ? Storage.parseYouTubeVideoId(sourceUrl)
+          : '';
+      const ytStartSec = ytVideoId ? parseYouTubeStartSeconds(sourceUrl) : 0;
+      const ytStartLabel = formatSecondsLabel(ytStartSec);
+      const sourceQuote = item && item.sourceQuote ? String(item.sourceQuote).trim() : '';
 
       return `
         <div class="pron-visual-card" data-pv-card="${resultIdx}">
           <div class="pv-toolbar">
             <span class="pv-badge">🎬 원어민 강세·연음 리듬</span>
             <div class="pv-actions">
-              <button type="button" class="pv-play-btn is-rhythm" data-pv-rhythm="${resultIdx}">🎯 리듬 재생</button>
-              <button type="button" class="pv-play-btn" data-pv-tts="${escapeHtml(sentence)}" data-rate="0.75">🐢 0.75x</button>
-              <button type="button" class="pv-play-btn" data-pv-tts="${escapeHtml(sentence)}" data-rate="1.0">🔊 1.0x</button>
+              <button type="button" class="pv-play-btn is-rhythm" data-pv-rhythm="${resultIdx}" data-rate="1.0">🎯 리듬 재생</button>
+              <button type="button" class="pv-play-btn" data-pv-rhythm="${resultIdx}" data-rate="0.75">🐢 0.75x</button>
+              <button type="button" class="pv-play-btn" data-pv-rhythm="${resultIdx}" data-rate="1.0">🔊 1.0x</button>
+              <button type="button" class="pv-play-btn is-toggle" data-pv-skip-weak="${resultIdx}" aria-pressed="false" title="약화(weak) 구간을 건너뛰고 강세 위주로 듣기">🔇 약화 스킵</button>
+              <button type="button" class="pv-play-btn is-natural" data-pv-natural="${escapeHtml(sentence)}" title="브라우저 기본 음성으로 문장 전체를 자연스럽게 듣기">🗣️ 전체 자연스럽게 듣기</button>
             </div>
           </div>
           <div class="pv-stage">
@@ -654,6 +708,33 @@
                       `<button type="button" class="pv-seg-chip" data-pv-speak="${escapeHtml(c.text)}" data-pv-rate="${c.rate}">▶ ${escapeHtml(c.label)}: "${escapeHtml(c.text)}"</button>`
                   )
                   .join('')}</div>`
+              : ''
+          }
+          <div class="pv-media-actions">
+            ${
+              ytVideoId
+                ? `<a class="pv-media-btn is-yt-open" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">▶️ YouTube에서 열기 ↗</a>`
+                : isSafeHttpUrl(sourceUrl)
+                ? `<a class="pv-media-btn is-yt-open" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">🔗 출처 영상/원문 열기 ↗</a>`
+                : ''
+            }
+            <a class="pv-media-btn" href="${youglishUrl}" target="_blank" rel="noopener noreferrer">🎧 YouGlish 발음 보기 ↗</a>
+            <a class="pv-media-btn" href="${vloglishUrl}" target="_blank" rel="noopener noreferrer">🎬 Vloglish 예문 보기 ↗</a>
+            ${
+              ytVideoId
+                ? `<button type="button" class="pv-media-btn is-yt" data-yt-preview="${resultIdx}">📺 임베드 미리보기</button>`
+                : ''
+            }
+          </div>
+          ${
+            ytVideoId
+              ? `<div class="yt-embed-box" id="ytPreview-${resultIdx}" hidden data-yt-id="${escapeHtml(ytVideoId)}" data-yt-start="${ytStartSec}" data-yt-url="${escapeHtml(sourceUrl)}">
+                  <div class="yt-embed-memo">
+                    <span>📌 구간 메모${ytStartLabel ? ` (${escapeHtml(ytStartLabel)}~)` : ''}: ${sourceQuote ? `“${escapeHtml(sourceQuote)}”` : '등록된 유튜브 출처 영상'}</span>
+                    <button type="button" class="yt-fallback-trigger" data-yt-fallback="${resultIdx}" title="오류 153 등으로 재생되지 않을 때 누르세요">오류 153 / 재생 안 됨?</button>
+                  </div>
+                  <div class="yt-iframe-slot"></div>
+                </div>`
               : ''
           }
         </div>
@@ -744,7 +825,7 @@
               </div>
               <div class="panel-box pron-panel">
                 <h5>🎙️ 원어민 연음 가이드</h5>
-                ${buildPronVisualGuideHtml(idx, res.recommendedCasual, res.pronunciation, item.expression)}
+                ${buildPronVisualGuideHtml(idx, res.recommendedCasual, res.pronunciation, item.expression, item)}
                 <span class="hangul-pron">[ ${escapeHtml(res.pronunciation.hangul)} ]</span>
                 <p>${escapeHtml(res.pronunciation.tip)}</p>
               </div>
@@ -761,16 +842,76 @@
       })
       .join('');
 
-    // Wire TTS buttons
-    el.feedbackList.querySelectorAll('[data-tts], [data-pv-tts]').forEach((btn) => {
+    // Wire TTS buttons (sentence rows + natural full-sentence fallback button)
+    el.feedbackList.querySelectorAll('[data-tts], [data-pv-natural]').forEach((btn) => {
       btn.addEventListener('click', () => {
         resetReadAloudUI();
         TTS.speak(
-          btn.dataset.tts || btn.dataset.pvTts,
-          parseFloat(btn.dataset.rate),
+          btn.dataset.tts || btn.dataset.pvNatural,
+          parseFloat(btn.dataset.rate) || 1.0,
           btn,
           el.raVoiceSelect.value
         );
+      });
+    });
+
+    // Wire weak-segment skip toggle
+    el.feedbackList.querySelectorAll('[data-pv-skip-weak]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextPressed = btn.getAttribute('aria-pressed') !== 'true';
+        btn.setAttribute('aria-pressed', nextPressed ? 'true' : 'false');
+        btn.classList.toggle('is-active', nextPressed);
+        btn.textContent = nextPressed ? '🔇 약화 스킵 ON' : '🔇 약화 스킵';
+      });
+    });
+
+    const showYtBlockedFallback = (box) => {
+      if (!box) return;
+      const ytUrl = box.dataset.ytUrl || '#';
+      box.innerHTML = `
+        <div class="yt-blocked-notice">
+          <p>이 영상은 외부 재생이 차단되어 있어요. YouTube에서 바로 열어 주세요.</p>
+          <a class="pv-media-btn is-yt-open" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer">▶️ YouTube에서 열기 ↗</a>
+        </div>
+      `;
+    };
+
+    // Wire YouTube embed preview toggle (lazy-loads iframe only on click)
+    el.feedbackList.querySelectorAll('[data-yt-preview]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = btn.dataset.ytPreview;
+        const box = document.getElementById(`ytPreview-${idx}`);
+        if (!box) return;
+        const willOpen = box.hidden;
+        box.hidden = !willOpen;
+        btn.classList.toggle('is-active', willOpen);
+        if (willOpen) {
+          const slot = box.querySelector('.yt-iframe-slot');
+          const videoId = box.dataset.ytId;
+          const startSec = Number(box.dataset.ytStart || 0);
+          if (slot && videoId && !slot.dataset.loaded) {
+            const startParam = startSec > 0 ? `&start=${startSec}` : '';
+            const iframe = document.createElement('iframe');
+            iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?rel=0${startParam}`;
+            iframe.title = 'YouTube 미리보기';
+            iframe.allow =
+              'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+            iframe.allowFullscreen = true;
+            iframe.loading = 'lazy';
+            iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+            iframe.addEventListener('error', () => showYtBlockedFallback(box));
+            slot.innerHTML = '';
+            slot.appendChild(iframe);
+            slot.dataset.loaded = 'true';
+          }
+        }
+      });
+    });
+
+    el.feedbackList.querySelectorAll('[data-yt-fallback]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const box = document.getElementById(`ytPreview-${btn.dataset.ytFallback}`);
+        showYtBlockedFallback(box);
       });
     });
 
@@ -787,10 +928,11 @@
       });
     });
 
-    // Wire rhythm-guided playback button
+    // Wire rhythm-guided segment playback (리듬 재생 / 0.75x / 1.0x)
     el.feedbackList.querySelectorAll('[data-pv-rhythm]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const resIdx = Number(btn.dataset.pvRhythm);
+        const baseRate = parseFloat(btn.dataset.rate) || 1.0;
         const res = state.results[resIdx];
         const item = state.currentQuiz[resIdx];
         if (!res || !item) return;
@@ -806,6 +948,13 @@
         if (!tokens.length) return;
 
         const cardEl = el.feedbackList.querySelector(`[data-pv-card="${resIdx}"]`);
+        const skipWeakBtn = cardEl
+          ? cardEl.querySelector(`[data-pv-skip-weak="${resIdx}"]`)
+          : null;
+        const skipWeak = Boolean(
+          skipWeakBtn && skipWeakBtn.getAttribute('aria-pressed') === 'true'
+        );
+
         const clearTokenHighlights = () => {
           if (!cardEl) return;
           cardEl.querySelectorAll('.is-playing-token').forEach((node) => {
@@ -813,27 +962,26 @@
           });
         };
 
-        const segments = [];
-        tokens.forEach((t, tIdx) => {
-          const prev = segments[segments.length - 1];
-          if (prev && prev.role === t.role) {
-            prev.text += ' ' + t.text;
-            prev.indices.push(tIdx);
-          } else {
-            segments.push({
-              role: t.role,
-              text: t.text,
-              indices: [tIdx],
-              rateMultiplier: t.role === 'reduced' ? 1.16 : t.role === 'stress' ? 0.9 : 1.0,
-              pitch: t.role === 'reduced' ? 0.94 : t.role === 'stress' ? 1.08 : 1.0,
-              gapMs: 35
-            });
-          }
+        const segments = tokens.map((t, tIdx) => {
+          const role = t.role || 'normal';
+          const isStress = Boolean(t.stress) || role === 'stress';
+          const isWeak = role === 'weak' || role === 'reduced';
+          const isLink = role === 'link';
+          return {
+            role,
+            text: t.en || t.text || '',
+            indices: [tIdx],
+            rateMultiplier: isWeak ? 1.18 : isStress ? 0.92 : isLink ? 1.02 : 1.0,
+            pitch: isWeak ? 0.94 : isStress ? 1.12 : isLink ? 1.04 : 1.0,
+            volume: isWeak ? 0.65 : isStress ? 1.0 : isLink ? 0.95 : 0.9,
+            skip: isWeak && skipWeak,
+            gapMs: 30
+          };
         });
 
         resetReadAloudUI();
         TTS.playRhythm(segments, {
-          rate: 1.0,
+          rate: baseRate,
           voiceURI: el.raVoiceSelect.value,
           btnEl: btn,
           onSegmentStart: (segIdx, seg) => {
@@ -1274,16 +1422,20 @@
   }
 
   function setAddExprMode(mode) {
-    addModalMode = mode === 'batch' ? 'batch' : 'single';
+    addModalMode = mode === 'batch' ? 'batch' : mode === 'excel' ? 'excel' : 'single';
+    const isSingle = addModalMode === 'single';
     const isBatch = addModalMode === 'batch';
-    if (el.addExprSinglePane) el.addExprSinglePane.classList.toggle('hidden', isBatch);
+    const isExcel = addModalMode === 'excel';
+    if (el.addExprSinglePane) el.addExprSinglePane.classList.toggle('hidden', !isSingle);
     if (el.addExprBatchPane) el.addExprBatchPane.classList.toggle('hidden', !isBatch);
-    if (el.addModeSingleBtn) el.addModeSingleBtn.classList.toggle('active', !isBatch);
+    if (el.addExprExcelPane) el.addExprExcelPane.classList.toggle('hidden', !isExcel);
+    if (el.addModeSingleBtn) el.addModeSingleBtn.classList.toggle('active', isSingle);
     if (el.addModeBatchBtn) el.addModeBatchBtn.classList.toggle('active', isBatch);
+    if (el.addModeExcelBtn) el.addModeExcelBtn.classList.toggle('active', isExcel);
 
     if (isBatch) {
       renderBatchStep1Banner();
-    } else {
+    } else if (isSingle) {
       renderAddExprStep1Banner();
     }
   }
@@ -1373,9 +1525,14 @@
     if (el.addExprLevel) el.addExprLevel.value = 'intermediate';
     if (el.addExprTag) el.addExprTag.value = '일상';
     if (el.addExprBookmarkCheck) el.addExprBookmarkCheck.checked = false;
-    if (el.batchExtractCount) el.batchExtractCount.value = '6';
+    if (el.batchExtractCount) el.batchExtractCount.value = 'all';
     if (el.batchDefaultTag) el.batchDefaultTag.value = '유튜브';
     if (el.batchBookmarkCheck) el.batchBookmarkCheck.checked = false;
+    if (el.excelFileInput) el.excelFileInput.value = '';
+    if (el.excelParseStatus) {
+      el.excelParseStatus.textContent = '';
+      el.excelParseStatus.classList.add('hidden');
+    }
     updateTagPresetActive('일상');
     renderAddExprStep1Banner();
     renderBatchStep1Banner();
@@ -1758,12 +1915,24 @@
   function updateBatchSelectedCounter() {
     const total = batchDraftItems.length;
     const selected = batchDraftItems.filter((item) => item._checked).length;
+    const needsAiCount = batchDraftItems.filter(
+      (item) =>
+        !String(item.meaning || '').trim() ||
+        !String((item.examples && item.examples.casual) || '').trim()
+    ).length;
+
     if (el.batchSelectedCount) {
       el.batchSelectedCount.textContent = `${selected} / ${total}개 선택됨`;
     }
     if (el.batchSelectAllCheck) {
       el.batchSelectAllCheck.checked = total > 0 && selected === total;
       el.batchSelectAllCheck.indeterminate = selected > 0 && selected < total;
+    }
+    if (el.batchAiFillBtn) {
+      el.batchAiFillBtn.classList.toggle('hidden', needsAiCount === 0);
+      if (needsAiCount > 0) {
+        el.batchAiFillBtn.textContent = `✨ 빈 칸만 AI 자동 채우기 (${needsAiCount}개)`;
+      }
     }
     if (el.confirmBatchSaveBtn) {
       el.confirmBatchSaveBtn.disabled = selected === 0;
@@ -2144,7 +2313,12 @@
           count: params.count,
           defaultTag: params.defaultTag,
           sourceTitle,
-          sourceUrl
+          sourceUrl,
+          onProgress: ({ currentChunk, totalChunks, collectedCount }) => {
+            const label = `✨ 추출 중... (${currentChunk}/${totalChunks} 구간 · ${collectedCount}개)`;
+            if (el.startBatchExtractBtn) el.startBatchExtractBtn.textContent = label;
+            if (el.batchRegenerateBtn) el.batchRegenerateBtn.textContent = label;
+          }
         },
         saved.aiConfig
       );
@@ -2213,10 +2387,226 @@
     e.preventDefault();
     const url = String(el.batchSourceUrl ? el.batchSourceUrl.value : '').trim();
     const transcript = String(el.batchTranscriptInput ? el.batchTranscriptInput.value : '').trim();
-    const count = Number(el.batchExtractCount ? el.batchExtractCount.value : 5) || 5;
+    const rawCount = el.batchExtractCount ? el.batchExtractCount.value : 'all';
+    const count = rawCount === 'all' ? 'all' : Number(rawCount) || 10;
     const defaultTag = String(el.batchDefaultTag ? el.batchDefaultTag.value : '').trim() || '유튜브';
 
     await runBatchExtraction({ url, transcript, count, defaultTag, sourceTitle: '' }, { fromStep2: false });
+  }
+
+  function downloadExcelCsvTemplate() {
+    const csvRows = [
+      ['expression', 'meaning', 'level', 'contextTag', 'casual', 'textbook', 'konglish', 'sourceUrl'],
+      [
+        'head out',
+        '지금 출발하다, 자리를 뜨다',
+        'beginner',
+        '일상',
+        "Alright, I'm gonna head out.",
+        'We need to head out before traffic gets heavy.',
+        'go out',
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+      ],
+      [
+        'on the same page',
+        '같은 생각이다, 의견이 일치하다',
+        'intermediate',
+        '비즈니스',
+        '',
+        '',
+        '',
+        ''
+      ]
+    ];
+    const csvContent =
+      '\uFEFF' +
+      csvRows
+        .map((row) =>
+          row
+            .map((cell) => `"${String(cell || '').replace(/"/g, '""')}"`)
+            .join(',')
+        )
+        .join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vloglish_expressions_template.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('📥 양식 CSV 파일을 다운로드했어요!');
+  }
+
+  function normalizeExcelHeaderKey(rawKey) {
+    return String(rawKey || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, '');
+  }
+
+  function pickExcelCell(rowMap, aliases) {
+    for (const alias of aliases) {
+      const val = rowMap[normalizeExcelHeaderKey(alias)];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        return String(val).trim();
+      }
+    }
+    return '';
+  }
+
+  async function parseExcelOrCsvFile(file) {
+    if (!file) return;
+    if (!window.XLSX) {
+      showToast('엑셀 파서(SheetJS)가 아직 로드되지 않았습니다. 잠시 후 다시 시도해 주세요.', 4000);
+      return;
+    }
+
+    if (el.excelParseStatus) {
+      el.excelParseStatus.classList.remove('hidden', 'is-error');
+      el.excelParseStatus.textContent = `⏳ "${file.name}" 파일을 읽는 중...`;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = window.XLSX.read(buffer, { type: 'array' });
+      const firstSheetName = workbook.SheetNames && workbook.SheetNames[0];
+      if (!firstSheetName) {
+        throw new Error('시트를 찾을 수 없습니다.');
+      }
+      const sheet = workbook.Sheets[firstSheetName];
+      const rawRows = window.XLSX.utils.sheet_to_json(sheet, { defval: '' });
+      if (!rawRows || !rawRows.length) {
+        throw new Error('파일에 데이터 행이 없습니다.');
+      }
+
+      const parsedItems = [];
+      const seen = new Set();
+      let readyCount = 0;
+      let needsAiCount = 0;
+
+      for (const rawRow of rawRows) {
+        const rowMap = {};
+        Object.keys(rawRow).forEach((k) => {
+          rowMap[normalizeExcelHeaderKey(k)] = rawRow[k];
+        });
+
+        const expression = pickExcelCell(rowMap, ['expression', '단어', '숙어', '표현', 'expr', 'idiom', 'word']);
+        if (!expression) continue;
+        const lower = expression.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+
+        const meaning = pickExcelCell(rowMap, ['meaning', '뜻', '의미', '한국어뜻', '해석']);
+        const rawLevel = pickExcelCell(rowMap, ['level', '난이도', '레벨']).toLowerCase();
+        const level =
+          rawLevel.includes('기초') || rawLevel.includes('초급') || rawLevel.includes('begin')
+            ? 'beginner'
+            : 'intermediate';
+        const contextTag =
+          pickExcelCell(rowMap, ['contextTag', '태그', '상황', '출처태그', 'tag', 'category']) || '일상';
+        const casualExample = pickExcelCell(rowMap, ['casual', '예문', '구어체예문', 'example']);
+        const textbookExample = pickExcelCell(rowMap, ['textbook', '뉴스예문', '교재예문', '격식예문']);
+        const konglish = pickExcelCell(rowMap, ['konglish', '콩글리시', '직역']);
+        const sourceUrl = pickExcelCell(rowMap, ['sourceUrl', '출처', 'url', '링크', '유튜브']);
+
+        const missingCore = !meaning || !casualExample;
+        const baseObj = Evaluator.buildFallbackExpression({
+          expression,
+          meaning,
+          level,
+          contextTag,
+          casualExample,
+          textbookExample,
+          konglish
+        });
+
+        // If meaning or casual was missing, keep them empty so UI clearly flags them for AI fill or manual edit
+        if (!meaning) baseObj.meaning = '';
+        if (!casualExample) baseObj.examples.casual = '';
+
+        const dup = getExpressionDuplicateStatus(expression);
+        parsedItems.push({
+          ...baseObj,
+          sourceUrl,
+          sourceQuote: '',
+          isTitleEstimated: false,
+          _needsAiFill: missingCore,
+          _fromExcel: true,
+          _checked: dup !== 'base'
+        });
+
+        if (missingCore) needsAiCount++;
+        else readyCount++;
+      }
+
+      if (!parsedItems.length) {
+        throw new Error('유효한 "expression(또는 단어/숙어/표현)" 열을 찾지 못했습니다.');
+      }
+
+      batchDraftItems = parsedItems;
+      batchLastParams = null;
+      setAddExprMode('batch');
+      setBatchStep(2);
+      renderBatchDraftList();
+
+      if (el.batchPreviewBanner) {
+        el.batchPreviewBanner.classList.remove('is-error', 'is-fallback');
+        el.batchPreviewBanner.classList.add('is-ai');
+        el.batchPreviewBanner.textContent = `📊 "${file.name}"에서 ${parsedItems.length}개 표현을 불러왔어요 (즉시 저장 가능 ${readyCount}개 · 빈 칸 AI 채우기 필요 ${needsAiCount}개).`;
+      }
+
+      showToast(`📊 ${parsedItems.length}개 표현을 체크리스트로 불러왔어요!`);
+    } catch (err) {
+      const msg = err && err.message ? err.message : '파일을 읽는 중 오류가 발생했습니다.';
+      if (el.excelParseStatus) {
+        el.excelParseStatus.classList.remove('hidden');
+        el.excelParseStatus.classList.add('is-error');
+        el.excelParseStatus.textContent = `❌ ${msg}`;
+      }
+      showToast(`❌ ${msg}`, 4500);
+    } finally {
+      if (el.excelFileInput) el.excelFileInput.value = '';
+    }
+  }
+
+  async function handleBatchAiFill() {
+    if (!batchDraftItems.length) return;
+    const saved = Storage.getState();
+    if (el.batchAiFillBtn) {
+      el.batchAiFillBtn.disabled = true;
+      el.batchAiFillBtn.textContent = '✨ AI 채우기 준비 중...';
+    }
+    if (el.confirmBatchSaveBtn) el.confirmBatchSaveBtn.disabled = true;
+
+    try {
+      const res = await Evaluator.fillMissingExpressionsWithAi(
+        batchDraftItems,
+        saved.aiConfig,
+        ({ currentChunk, totalChunks, filledCount, totalTargets }) => {
+          if (el.batchAiFillBtn) {
+            el.batchAiFillBtn.textContent = `✨ AI 채우는 중... (${currentChunk}/${totalChunks} 구간 · ${filledCount}/${totalTargets})`;
+          }
+        }
+      );
+
+      batchDraftItems = res.items;
+      renderBatchDraftList();
+      if (el.batchPreviewBanner) {
+        el.batchPreviewBanner.classList.remove('is-error', 'is-fallback');
+        el.batchPreviewBanner.classList.add('is-ai');
+        const modelPart = res.model ? ` (${res.model})` : '';
+        el.batchPreviewBanner.textContent = `✨ AI${modelPart}로 비어 있던 ${res.filledCount}개 표현을 모두 채웠어요! 확인 후 일괄 저장을 눌러 주세요.`;
+      }
+      showToast(`✨ ${res.filledCount}개 표현의 빈 칸을 AI로 채웠어요!`);
+    } catch (err) {
+      const msg = err && err.message ? err.message : 'AI 자동 채우기 중 오류가 발생했습니다.';
+      showToast(`❌ ${msg}`, 5000);
+    } finally {
+      if (el.batchAiFillBtn) el.batchAiFillBtn.disabled = false;
+      updateBatchSelectedCounter();
+    }
   }
 
   async function handleConfirmBatchSave() {
@@ -2231,12 +2621,13 @@
     const seenInBatch = new Set();
     const toSave = [];
     let skippedBase = 0;
+    let overwriteCount = 0;
 
     for (const item of selected) {
       const expr = String(item.expression || '').trim();
       const meaning = String(item.meaning || '').trim();
       if (!expr || !meaning) {
-        showToast('선택된 항목 중 표현 또는 뜻이 비어 있는 카드가 있어요.');
+        showToast('선택된 항목 중 표현 또는 뜻이 비어 있는 카드가 있어요. [✨ 빈 칸만 AI 자동 채우기]를 먼저 눌러 주세요.', 4500);
         return;
       }
       const lower = expr.toLowerCase();
@@ -2248,6 +2639,7 @@
         skippedBase++;
         continue;
       }
+      if (dup === 'custom') overwriteCount++;
       toSave.push(item);
     }
 
@@ -2260,16 +2652,9 @@
     if (el.batchRegenerateBtn) el.batchRegenerateBtn.disabled = true;
     if (el.batchBackBtn) el.batchBackBtn.disabled = true;
 
-    let savedCount = 0;
-    let offlineCount = 0;
-
     try {
-      for (let i = 0; i < toSave.length; i++) {
-        const item = toSave[i];
-        if (el.confirmBatchSaveBtn) {
-          el.confirmBatchSaveBtn.textContent = `☁️ DB 저장 중... (${i + 1} / ${toSave.length})`;
-        }
-
+      const baseIndex = sharedExpressions.length;
+      const exprObjs = toSave.map((item, i) => {
         const expression = String(item.expression || '').trim();
         const lower = expression.toLowerCase();
         const existingCustom = sharedExpressions.find(
@@ -2277,10 +2662,10 @@
         );
         const customId = existingCustom
           ? existingCustom.id
-          : `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          : `custom-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
         const customNo = existingCustom
           ? existingCustom.no
-          : `C${String(sharedExpressions.length + 1).padStart(2, '0')}`;
+          : `C${String(baseIndex + i + 1).padStart(2, '0')}`;
 
         const casual =
           String((item.examples && item.examples.casual) || '').trim() ||
@@ -2294,7 +2679,7 @@
           ])
         ).filter(Boolean);
 
-        const exprObj = {
+        return {
           id: customId,
           no: customNo,
           level: item.level === 'beginner' ? 'beginner' : 'intermediate',
@@ -2338,21 +2723,38 @@
           createdBy,
           _overwrite: Boolean(existingCustom)
         };
+      });
 
-        const addRes = await Storage.addSharedExpression(exprObj, createdBy);
-        if (addRes && addRes.ok) {
-          savedCount++;
-          if (!addRes.synced) offlineCount++;
-          sharedExpressions = addRes.expressions || Storage.getCachedSharedExpressions();
-          if (shouldBookmark && addRes.expression && addRes.expression.id) {
-            Storage.toggleBookmark(addRes.expression.id, true);
+      if (el.confirmBatchSaveBtn) {
+        el.confirmBatchSaveBtn.textContent = `☁️ 0 / ${exprObjs.length}개 저장 중...`;
+      }
+
+      const batchRes = await Storage.addSharedExpressionsBatch(
+        exprObjs,
+        createdBy,
+        ({ saved, total }) => {
+          if (el.confirmBatchSaveBtn) {
+            el.confirmBatchSaveBtn.textContent = `☁️ ${saved} / ${total}개 저장 중...`;
           }
         }
+      );
 
-        // Small gap between sequential POSTs so Google Apps Script processes each cleanly
-        if (i < toSave.length - 1) {
-          await new Promise((resolve) => setTimeout(resolve, 160));
-        }
+      if (!batchRes || !batchRes.ok) {
+        showToast(`DB 일괄 저장 실패: ${(batchRes && batchRes.error) || '알 수 없는 오류'}`, 4500);
+        return;
+      }
+
+      sharedExpressions = batchRes.expressions || Storage.getCachedSharedExpressions();
+
+      if (shouldBookmark) {
+        exprObjs.forEach((eo) => {
+          const savedItem = sharedExpressions.find(
+            (s) => String(s.expression || '').toLowerCase() === eo.expression.toLowerCase()
+          );
+          if (savedItem && savedItem.id) {
+            Storage.toggleBookmark(savedItem.id, true);
+          }
+        });
       }
 
       updateHeaderStats();
@@ -2365,17 +2767,19 @@
       closeAddExprModal();
 
       const totalCount = getAllExpressions().length;
-      const skipPart = skippedBase > 0 ? ` · 기본 중복 ${skippedBase}개 제외` : '';
+      const savedCount = batchRes.count || exprObjs.length;
+      const skipPart = skippedBase > 0 ? ` · 기본 중복 ${skippedBase}개 건너뜀` : '';
+      const overwritePart = overwriteCount > 0 ? ` · 기존 ${overwriteCount}개 덮어쓰기` : '';
       const bookmarkPart = shouldBookmark ? ' · 복습노트 추가됨' : '';
-      if (offlineCount > 0) {
+      if (!batchRes.synced) {
         showToast(
-          `💾 ${savedCount}개 표현 로컬 저장 완료 (오프라인${skipPart}${bookmarkPart} · 총 ${totalCount}개)`,
-          4200
+          `💾 ${savedCount}개 표현 로컬 저장 완료 (오프라인${skipPart}${overwritePart}${bookmarkPart} · 총 ${totalCount}개)`,
+          4500
         );
       } else {
         showToast(
-          `✅ ${savedCount}개 표현을 공용 DB에 일괄 저장했어요! (${skipPart ? skipPart.slice(3) + ' · ' : ''}총 ${totalCount}개${bookmarkPart})`,
-          4200
+          `✅ ${savedCount}개 표현을 공용 DB에 일괄 저장했어요! (총 ${totalCount}개${skipPart}${overwritePart}${bookmarkPart})`,
+          4500
         );
       }
     } finally {
@@ -2573,8 +2977,44 @@
     if (el.addModeBatchBtn) {
       el.addModeBatchBtn.addEventListener('click', () => setAddExprMode('batch'));
     }
+    if (el.addModeExcelBtn) {
+      el.addModeExcelBtn.addEventListener('click', () => setAddExprMode('excel'));
+    }
     if (el.cancelBatchBtn) {
       el.cancelBatchBtn.addEventListener('click', closeAddExprModal);
+    }
+    if (el.cancelExcelBtn) {
+      el.cancelExcelBtn.addEventListener('click', closeAddExprModal);
+    }
+    if (el.downloadCsvTemplateBtn) {
+      el.downloadCsvTemplateBtn.addEventListener('click', downloadExcelCsvTemplate);
+    }
+    if (el.selectExcelFileBtn && el.excelFileInput) {
+      el.selectExcelFileBtn.addEventListener('click', () => el.excelFileInput.click());
+    }
+    if (el.excelFileInput) {
+      el.excelFileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (file) parseExcelOrCsvFile(file);
+      });
+    }
+    if (el.excelDropzone) {
+      el.excelDropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        el.excelDropzone.classList.add('is-dragover');
+      });
+      el.excelDropzone.addEventListener('dragleave', () => {
+        el.excelDropzone.classList.remove('is-dragover');
+      });
+      el.excelDropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        el.excelDropzone.classList.remove('is-dragover');
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) parseExcelOrCsvFile(file);
+      });
+    }
+    if (el.batchAiFillBtn) {
+      el.batchAiFillBtn.addEventListener('click', handleBatchAiFill);
     }
     if (el.batchSourceUrl) {
       el.batchSourceUrl.addEventListener('input', (e) => {
@@ -2603,7 +3043,8 @@
         }
         const url = String(el.batchSourceUrl ? el.batchSourceUrl.value : '').trim();
         const transcript = String(el.batchTranscriptInput ? el.batchTranscriptInput.value : '').trim();
-        const count = Number(el.batchExtractCount ? el.batchExtractCount.value : 6) || 6;
+        const rawCount = el.batchExtractCount ? el.batchExtractCount.value : 'all';
+        const count = rawCount === 'all' ? 'all' : Number(rawCount) || 10;
         const defaultTag = String(el.batchDefaultTag ? el.batchDefaultTag.value : '').trim() || '유튜브';
         runBatchExtraction({ url, transcript, count, defaultTag, sourceTitle: '' }, { fromStep2: false });
       });
@@ -2611,9 +3052,10 @@
     if (el.runTitleEstimateBtn) {
       el.runTitleEstimateBtn.addEventListener('click', () => {
         if (!pendingTitleFallbackMeta) return;
+        const rawCount = el.batchExtractCount ? el.batchExtractCount.value : 'all';
         const meta = {
           ...pendingTitleFallbackMeta,
-          count: Number(el.batchExtractCount ? el.batchExtractCount.value : 5) || 5,
+          count: rawCount === 'all' ? 10 : Number(rawCount) || 10,
           defaultTag: String(el.batchDefaultTag ? el.batchDefaultTag.value : '').trim() || '유튜브'
         };
         runBatchTitleEstimation(meta, { fromStep2: false });
