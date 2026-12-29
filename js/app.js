@@ -105,6 +105,9 @@
     bookmarkCount: document.getElementById('bookmarkCount'),
     openBookmarksBtn: document.getElementById('openBookmarksBtn'),
     openSettingsBtn: document.getElementById('openSettingsBtn'),
+    appModeBtns: document.querySelectorAll('.app-mode-btn'),
+    heroCard: document.getElementById('heroCard'),
+    shadowingSection: document.getElementById('shadowingSection'),
     levelBtns: document.querySelectorAll('.level-btn'),
     startQuizBtn: document.getElementById('startQuizBtn'),
     practiceBookmarksBtn: document.getElementById('practiceBookmarksBtn'),
@@ -219,6 +222,13 @@
     aiProviderSelect: document.getElementById('aiProviderSelect'),
     aiApiKeyInput: document.getElementById('aiApiKeyInput'),
     settingsKeyError: document.getElementById('settingsKeyError'),
+    ttsProviderSelect: document.getElementById('ttsProviderSelect'),
+    ttsVoicePresetSelect: document.getElementById('ttsVoicePresetSelect'),
+    ttsApiKeyField: document.getElementById('ttsApiKeyField'),
+    ttsApiKeyInput: document.getElementById('ttsApiKeyInput'),
+    ttsElevenVoiceIdField: document.getElementById('ttsElevenVoiceIdField'),
+    ttsElevenVoiceIdInput: document.getElementById('ttsElevenVoiceIdInput'),
+    shadowVoicePresetSelect: document.getElementById('shadowVoicePresetSelect'),
     gsWebAppUrlInput: document.getElementById('gsWebAppUrlInput'),
     syncSheetBtn: document.getElementById('syncSheetBtn'),
     lastSyncLabel: document.getElementById('lastSyncLabel'),
@@ -1311,11 +1321,73 @@
     el.settingsKeyError.classList.remove('hidden');
   }
 
+  function updateTtsSettingsVisibility() {
+    if (!el.ttsProviderSelect) return;
+    const provider = el.ttsProviderSelect.value || 'browser';
+    const presetId = el.ttsVoicePresetSelect ? el.ttsVoicePresetSelect.value : '';
+    if (el.ttsApiKeyField) {
+      el.ttsApiKeyField.classList.toggle('hidden', provider === 'browser');
+    }
+    if (el.ttsElevenVoiceIdField) {
+      el.ttsElevenVoiceIdField.classList.toggle(
+        'hidden',
+        !(provider === 'elevenlabs' && presetId === 'elevenlabs-custom')
+      );
+    }
+  }
+
+  function populateSettingsTtsPresets(provider, selectedPresetId = '') {
+    if (!el.ttsVoicePresetSelect || !TTS || typeof TTS.getVoicePresets !== 'function') return;
+    const list = TTS.getVoicePresets(provider || 'browser');
+    el.ttsVoicePresetSelect.innerHTML = list
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+      .join('');
+    if (selectedPresetId && list.some((p) => p.id === selectedPresetId)) {
+      el.ttsVoicePresetSelect.value = selectedPresetId;
+    } else if (list.length) {
+      el.ttsVoicePresetSelect.value = list[0].id;
+    }
+    updateTtsSettingsVisibility();
+  }
+
+  function populateShadowVoiceSelect(selectedPresetId = '') {
+    if (!el.shadowVoicePresetSelect || !TTS || typeof TTS.getVoicePresets !== 'function') return;
+    const groups = [
+      { provider: 'browser', label: '브라우저 기본 음성 (무료)' },
+      { provider: 'openai', label: 'OpenAI TTS (원어민 프리셋)' },
+      { provider: 'elevenlabs', label: 'ElevenLabs TTS (스튜디오)' }
+    ];
+    el.shadowVoicePresetSelect.innerHTML = groups
+      .map((g) => {
+        const items = TTS.getVoicePresets(g.provider);
+        return `<optgroup label="${escapeHtml(g.label)}">${items
+          .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+          .join('')}</optgroup>`;
+      })
+      .join('');
+    const saved = Storage.loadState();
+    const target =
+      selectedPresetId || (saved.ttsConfig && saved.ttsConfig.voicePreset) || 'browser-auto';
+    el.shadowVoicePresetSelect.value = target;
+  }
+
   function openSettingsModal() {
     const saved = Storage.loadState();
     el.aiProviderSelect.value = saved.aiConfig.provider || 'builtin';
     el.aiApiKeyInput.value = saved.aiConfig.apiKey || '';
     hideSettingsKeyError();
+    const ttsCfg = saved.ttsConfig || {
+      provider: 'browser',
+      voicePreset: 'browser-auto',
+      apiKey: '',
+      elevenLabsVoiceId: ''
+    };
+    if (el.ttsProviderSelect) el.ttsProviderSelect.value = ttsCfg.provider || 'browser';
+    if (el.ttsApiKeyInput) el.ttsApiKeyInput.value = ttsCfg.apiKey || '';
+    if (el.ttsElevenVoiceIdInput) {
+      el.ttsElevenVoiceIdInput.value = ttsCfg.elevenLabsVoiceId || '';
+    }
+    populateSettingsTtsPresets(ttsCfg.provider || 'browser', ttsCfg.voicePreset || 'browser-auto');
     if (el.gsWebAppUrlInput) {
       el.gsWebAppUrlInput.value = Storage.getWebAppUrl();
     }
@@ -2841,6 +2913,9 @@
         refreshUserProfileUI();
         updateHeaderStats();
         startNewQuiz({ keepSame: false, scroll: false });
+        if (window.ShadowingStudio && typeof window.ShadowingStudio.renderAll === 'function') {
+          window.ShadowingStudio.renderAll();
+        }
         if (manual) showToast('Google 시트에서 최신 기록과 공용 표현을 불러왔어요!');
       } else if (manual) {
         const sharedCount =
@@ -3140,6 +3215,22 @@
 
       hideSettingsKeyError();
       Storage.saveAiConfig(provider, apiKey);
+      if (el.ttsProviderSelect && typeof Storage.saveTtsConfig === 'function') {
+        const ttsProvider = el.ttsProviderSelect.value || 'browser';
+        const ttsVoicePreset =
+          (el.ttsVoicePresetSelect && el.ttsVoicePresetSelect.value) || 'browser-auto';
+        const ttsApiKey = el.ttsApiKeyInput ? el.ttsApiKeyInput.value : '';
+        const elevenLabsVoiceId = el.ttsElevenVoiceIdInput
+          ? el.ttsElevenVoiceIdInput.value
+          : '';
+        Storage.saveTtsConfig({
+          provider: ttsProvider,
+          voicePreset: ttsVoicePreset,
+          apiKey: ttsApiKey,
+          elevenLabsVoiceId
+        });
+        populateShadowVoiceSelect(ttsVoicePreset);
+      }
       if (el.gsWebAppUrlInput) {
         Storage.setWebAppUrl(el.gsWebAppUrlInput.value);
       }
@@ -3281,6 +3372,88 @@
 
     refreshUserProfileUI();
     updateSyncTimeLabel();
+    populateShadowVoiceSelect();
+
+    if (el.ttsProviderSelect) {
+      el.ttsProviderSelect.addEventListener('change', (e) => {
+        populateSettingsTtsPresets(e.target.value || 'browser');
+      });
+    }
+    if (el.ttsVoicePresetSelect) {
+      el.ttsVoicePresetSelect.addEventListener('change', updateTtsSettingsVisibility);
+    }
+    if (el.shadowVoicePresetSelect) {
+      el.shadowVoicePresetSelect.addEventListener('change', (e) => {
+        const presetId = e.target.value || 'browser-auto';
+        const preset =
+          TTS && typeof TTS.findPresetById === 'function'
+            ? TTS.findPresetById(presetId)
+            : { provider: 'browser', label: presetId };
+        const savedCfg = Storage.saveTtsConfig({
+          provider: preset.provider,
+          voicePreset: presetId
+        });
+        const hasKey = Boolean(
+          savedCfg.apiKey ||
+            (preset.provider === 'openai' &&
+              Storage.loadState().aiConfig &&
+              Storage.loadState().aiConfig.provider === 'openai' &&
+              Storage.loadState().aiConfig.apiKey)
+        );
+        if (preset.provider !== 'browser' && !hasKey) {
+          showToast(`🎙️ ${preset.label} 선택됨 (API 키 미설정 시 브라우저 음성으로 자동 폴백)`, 3600);
+        } else {
+          showToast(`🎙️ 음성 화자 변경: ${preset.label}`);
+        }
+      });
+    }
+
+    function setAppMode(mode) {
+      const isShadowing = mode === 'shadowing';
+      if (TTS && typeof TTS.stop === 'function') TTS.stop();
+      resetReadAloudUI();
+      if (window.ShadowingStudio && typeof window.ShadowingStudio.stopAllAudio === 'function') {
+        window.ShadowingStudio.stopAllAudio();
+      }
+
+      if (el.appModeBtns) {
+        el.appModeBtns.forEach((btn) => {
+          const active = btn.dataset.appMode === mode;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+      }
+
+      if (el.heroCard) el.heroCard.classList.toggle('hidden', isShadowing);
+      if (el.shadowingSection) el.shadowingSection.classList.toggle('hidden', !isShadowing);
+
+      if (isShadowing) {
+        if (el.quizSection) el.quizSection.classList.add('hidden');
+        if (el.feedbackSection) el.feedbackSection.classList.add('hidden');
+        if (window.ShadowingStudio && typeof window.ShadowingStudio.renderAll === 'function') {
+          window.ShadowingStudio.renderAll();
+        }
+      } else {
+        if (el.quizSection) el.quizSection.classList.toggle('hidden', state.view !== 'quiz');
+        if (el.feedbackSection) el.feedbackSection.classList.toggle('hidden', state.view !== 'feedback');
+      }
+    }
+
+    if (el.appModeBtns) {
+      el.appModeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          setAppMode(btn.dataset.appMode || 'writing');
+        });
+      });
+    }
+
+    if (window.ShadowingStudio && typeof window.ShadowingStudio.init === 'function') {
+      window.ShadowingStudio.init({
+        getAllExpressions,
+        showToast,
+        onProgressChange: updateHeaderStats
+      });
+    }
 
     // Generate an initial set immediately from localStorage, then sync latest from Google Sheet
     startNewQuiz({ keepSame: false, scroll: false });

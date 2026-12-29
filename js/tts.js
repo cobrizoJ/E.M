@@ -1,16 +1,141 @@
 /**
- * Web Speech API TTS wrapper:
- * - Single-utterance playback (0.75x / 1.0x)
- * - Sequential ReadAloud playlist playback with pause/resume, voice selection,
- *   shadowing gap, and real-time line + word boundary callbacks.
+ * Multi-Engine TTS Wrapper:
+ * - Browser Web Speech API (default free engine, auto-prioritizes natural en-US / en-GB voices)
+ * - OpenAI TTS (official voices: onyx, nova, alloy, echo, shimmer, fable)
+ * - ElevenLabs TTS (official voices + custom Voice ID)
+ * - Automatic fallback to Browser SpeechSynthesis if API key is missing or request fails
+ * - Instant restart on re-click across all engines (playToken + AbortController + Audio stop)
  */
 (function () {
+  const VOICE_PRESETS = [
+    // Browser (Free)
+    {
+      id: 'browser-auto',
+      provider: 'browser',
+      label: '브라우저 기본 음성 (미국/영국 자연스러운 보이스 자동)',
+      langHint: ''
+    },
+    {
+      id: 'browser-us',
+      provider: 'browser',
+      label: '미국 영어 우선 (en-US · 무료)',
+      langHint: 'en-US'
+    },
+    {
+      id: 'browser-gb',
+      provider: 'browser',
+      label: '영국 영어 우선 (en-GB · 무료)',
+      langHint: 'en-GB'
+    },
+    // OpenAI TTS
+    {
+      id: 'openai-onyx',
+      provider: 'openai',
+      voice: 'onyx',
+      label: '미국 차분한 남성 (OpenAI · Onyx)'
+    },
+    {
+      id: 'openai-nova',
+      provider: 'openai',
+      voice: 'nova',
+      label: '미국 또렷한 여성 (OpenAI · Nova)'
+    },
+    {
+      id: 'openai-alloy',
+      provider: 'openai',
+      voice: 'alloy',
+      label: '중립 내레이터 (OpenAI · Alloy)'
+    },
+    {
+      id: 'openai-echo',
+      provider: 'openai',
+      voice: 'echo',
+      label: '부드러운 남성 (OpenAI · Echo)'
+    },
+    {
+      id: 'openai-shimmer',
+      provider: 'openai',
+      voice: 'shimmer',
+      label: '따뜻한 여성 (OpenAI · Shimmer)'
+    },
+    {
+      id: 'openai-fable',
+      provider: 'openai',
+      voice: 'fable',
+      label: '영국/스토리텔링 톤 (OpenAI · Fable)'
+    },
+    // ElevenLabs TTS
+    {
+      id: 'elevenlabs-rachel',
+      provider: 'elevenlabs',
+      voiceId: '21m00Tcm4TlvDq8ikWAM',
+      label: '미국 차분한 여성 (ElevenLabs · Rachel)'
+    },
+    {
+      id: 'elevenlabs-adam',
+      provider: 'elevenlabs',
+      voiceId: 'pNInz6obpgDQGcFmaJgB',
+      label: '미국 중저음 내레이터 (ElevenLabs · Adam)'
+    },
+    {
+      id: 'elevenlabs-antoni',
+      provider: 'elevenlabs',
+      voiceId: 'ErXwobaYiN019PkySvjV',
+      label: '미국 또렷한 남성 (ElevenLabs · Antoni)'
+    },
+    {
+      id: 'elevenlabs-charlotte',
+      provider: 'elevenlabs',
+      voiceId: 'XB0fDUnXU5powFXDhCwa',
+      label: '영국 세련된 여성 (ElevenLabs · Charlotte)'
+    },
+    {
+      id: 'elevenlabs-custom',
+      provider: 'elevenlabs',
+      voiceId: '',
+      label: '직접 입력한 ElevenLabs Voice ID'
+    }
+  ];
+
   let currentBtn = null;
   let cachedVoices = [];
   let queueSession = null;
   let rhythmSession = null;
   let playToken = 0;
   let startDelayTimer = null;
+  let currentAbortController = null;
+  let currentExternalAudio = null;
+  const externalBlobCache = new Map(); // cacheKey -> objectUrl
+
+  function getVoicePresets(provider = null) {
+    if (!provider) return VOICE_PRESETS.slice();
+    return VOICE_PRESETS.filter((p) => p.provider === provider);
+  }
+
+  function findPresetById(presetId) {
+    return VOICE_PRESETS.find((p) => p.id === presetId) || VOICE_PRESETS[0];
+  }
+
+  function getSavedTtsConfig() {
+    const saved =
+      window.VloglishStorage && typeof window.VloglishStorage.loadState === 'function'
+        ? window.VloglishStorage.loadState()
+        : null;
+    const ttsCfg = (saved && saved.ttsConfig) || {};
+    const aiCfg = (saved && saved.aiConfig) || {};
+    const provider = ttsCfg.provider || 'browser';
+    const voicePreset = ttsCfg.voicePreset || 'browser-auto';
+    let apiKey = ttsCfg.apiKey || '';
+    if (!apiKey && provider === 'openai' && aiCfg.provider === 'openai' && aiCfg.apiKey) {
+      apiKey = aiCfg.apiKey;
+    }
+    return {
+      provider,
+      voicePreset,
+      apiKey,
+      elevenLabsVoiceId: ttsCfg.elevenLabsVoiceId || ''
+    };
+  }
 
   function loadVoices() {
     if (!('speechSynthesis' in window)) return [];
@@ -23,13 +148,17 @@
     window.speechSynthesis.onvoiceschanged = loadVoices;
   }
 
-  function getEnglishVoices() {
+  function getEnglishVoices(preferredLang = '') {
     const voices = cachedVoices.length ? cachedVoices : loadVoices();
     const enVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+    const pref = String(preferredLang || '').toLowerCase();
     const score = (v) => {
       let s = 0;
       const lang = (v.lang || '').toLowerCase();
       const name = v.name || '';
+      if (pref && lang === pref) s += 45;
+      else if (pref && lang.startsWith(pref.split('-')[0])) s += 20;
+
       if (lang === 'en-us') s += 20;
       else if (lang === 'en-gb') s += 15;
       else if (lang === 'en-au' || lang === 'en-ca') s += 10;
@@ -47,9 +176,6 @@
     return enVoices.slice().sort((a, b) => score(b) - score(a));
   }
 
-  /**
-   * Normalize punctuation and spacing so Web Speech API phrasing and pauses sound natural.
-   */
   function normalizeSpeechText(text) {
     return String(text || '')
       .replace(/[“”]/g, '"')
@@ -61,8 +187,8 @@
       .trim();
   }
 
-  function pickEnglishVoice(voiceURI) {
-    const enVoices = getEnglishVoices();
+  function pickEnglishVoice(voiceURI, preferredLang = '') {
+    const enVoices = getEnglishVoices(preferredLang);
     if (!enVoices.length) return null;
     if (voiceURI) {
       const exact = enVoices.find((v) => v.voiceURI === voiceURI);
@@ -76,6 +202,16 @@
     if (startDelayTimer) {
       clearTimeout(startDelayTimer);
       startDelayTimer = null;
+    }
+    if (currentAbortController) {
+      currentAbortController.abort();
+      currentAbortController = null;
+    }
+    if (currentExternalAudio) {
+      currentExternalAudio.pause();
+      currentExternalAudio.onended = null;
+      currentExternalAudio.onerror = null;
+      currentExternalAudio = null;
     }
     if (queueSession) {
       queueSession.cancelled = true;
@@ -149,7 +285,6 @@
       if (onFail) onFail(e);
     };
 
-    // Mobile Safari/Chrome guard: if cancel() -> speak() was silently dropped, retry once.
     watchdog = setTimeout(() => {
       watchdog = null;
       if (token !== playToken || started || retried) return;
@@ -162,11 +297,166 @@
     window.speechSynthesis.speak(utterance);
   }
 
-  function speak(text, rate, btnEl, voiceURI, callbacks = {}) {
+  function speakWithBrowser(text, myToken, wasActive, options = {}) {
     if (!('speechSynthesis' in window)) {
+      if (options.btnEl) options.btnEl.classList.remove('playing');
+      if (currentBtn === options.btnEl) currentBtn = null;
       alert('이 브라우저는 음성 합성(Web Speech API)을 지원하지 않습니다.');
       return;
     }
+
+    const preset = findPresetById(options.voicePreset);
+    const preferredLang = preset.provider === 'browser' ? preset.langHint || '' : '';
+
+    scheduleAfterCancel(wasActive, myToken, () => {
+      const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
+      const voice = pickEnglishVoice(options.voiceURI, preferredLang);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang || preferredLang || 'en-US';
+      utterance.rate = options.rate || 1.0;
+      utterance.pitch = typeof options.pitch === 'number' ? options.pitch : 1.0;
+
+      utterance.onend = () => {
+        if (myToken !== playToken) return;
+        if (options.btnEl) options.btnEl.classList.remove('playing');
+        if (currentBtn === options.btnEl) currentBtn = null;
+        if (typeof options.onEnd === 'function') options.onEnd();
+      };
+
+      utterance.onerror = () => {
+        if (myToken !== playToken) return;
+        if (options.btnEl) options.btnEl.classList.remove('playing');
+        if (currentBtn === options.btnEl) currentBtn = null;
+        if (typeof options.onEnd === 'function') options.onEnd();
+      };
+
+      speakWithRetry(utterance, myToken);
+    });
+  }
+
+  function cacheExternalBlobUrl(key, blob) {
+    if (externalBlobCache.size >= 40) {
+      const oldestKey = externalBlobCache.keys().next().value;
+      const oldestUrl = externalBlobCache.get(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      externalBlobCache.delete(oldestKey);
+    }
+    const url = URL.createObjectURL(blob);
+    externalBlobCache.set(key, url);
+    return url;
+  }
+
+  function playExternalBlobUrl(blobUrl, rate, myToken, options = {}) {
+    if (myToken !== playToken) return;
+    const audio = new Audio(blobUrl);
+    audio.playbackRate = rate || 1.0;
+    currentExternalAudio = audio;
+
+    audio.onended = () => {
+      if (myToken !== playToken) return;
+      currentExternalAudio = null;
+      if (options.btnEl) options.btnEl.classList.remove('playing');
+      if (currentBtn === options.btnEl) currentBtn = null;
+      if (typeof options.onEnd === 'function') options.onEnd();
+    };
+
+    audio.onerror = () => {
+      if (myToken !== playToken) return;
+      currentExternalAudio = null;
+      if (typeof options.onFallback === 'function') {
+        options.onFallback('오디오 재생 실패로 브라우저 음성으로 전환합니다.');
+      }
+      speakWithBrowser(options._rawText || '', myToken, false, options);
+    };
+
+    audio.play().catch(() => {
+      if (myToken !== playToken) return;
+      currentExternalAudio = null;
+      speakWithBrowser(options._rawText || '', myToken, false, options);
+    });
+  }
+
+  async function fetchExternalTtsBlob(provider, text, opts, signal) {
+    if (provider === 'openai') {
+      const preset = findPresetById(opts.voicePreset);
+      const voice = preset.provider === 'openai' && preset.voice ? preset.voice : 'nova';
+      const speed = Math.max(0.25, Math.min(4.0, Number(opts.rate) || 1.0));
+      const res = await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${opts.apiKey}`
+        },
+        body: JSON.stringify({
+          model: 'tts-1',
+          input: text,
+          voice,
+          speed
+        })
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`OpenAI TTS HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`);
+      }
+      return res.blob();
+    }
+
+    if (provider === 'elevenlabs') {
+      const preset = findPresetById(opts.voicePreset);
+      const voiceId =
+        opts.voicePreset === 'elevenlabs-custom'
+          ? String(opts.elevenLabsVoiceId || '').trim()
+          : (preset.provider === 'elevenlabs' && preset.voiceId) || '21m00Tcm4TlvDq8ikWAM';
+      if (!voiceId) {
+        throw new Error('ElevenLabs Voice ID가 비어 있습니다.');
+      }
+      const res = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
+        {
+          method: 'POST',
+          signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'xi-api-key': opts.apiKey,
+            Accept: 'audio/mpeg'
+          },
+          body: JSON.stringify({
+            text,
+            model_id: 'eleven_turbo_v2_5',
+            voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+          })
+        }
+      );
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`ElevenLabs HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`);
+      }
+      return res.blob();
+    }
+
+    throw new Error('Unsupported TTS provider');
+  }
+
+  /**
+   * Unified TTS entry point supporting browser SpeechSynthesis, OpenAI TTS, and ElevenLabs
+   * with automatic fallback to browser SpeechSynthesis and instant restart on re-click.
+   */
+  async function speakWithEngine(text, options = {}) {
+    const cleanText = normalizeSpeechText(text);
+    if (!cleanText) return;
+
+    const savedCfg = getSavedTtsConfig();
+    const provider = options.provider || savedCfg.provider || 'browser';
+    const voicePreset = options.voicePreset || savedCfg.voicePreset || 'browser-auto';
+    const apiKey =
+      options.apiKey !== undefined ? options.apiKey : savedCfg.apiKey || '';
+    const elevenLabsVoiceId =
+      options.elevenLabsVoiceId !== undefined
+        ? options.elevenLabsVoiceId
+        : savedCfg.elevenLabsVoiceId || '';
+    const rate = options.rate || 1.0;
+    const btnEl = options.btnEl || null;
 
     const wasActive = stop();
     const myToken = playToken;
@@ -176,33 +466,93 @@
       btnEl.classList.add('playing');
     }
 
-    if (typeof callbacks.onStart === 'function') {
-      callbacks.onStart();
+    if (typeof options.onStart === 'function') {
+      options.onStart();
     }
 
-    scheduleAfterCancel(wasActive, myToken, () => {
-      const utterance = new SpeechSynthesisUtterance(normalizeSpeechText(text));
-      const voice = pickEnglishVoice(voiceURI);
-      if (voice) utterance.voice = voice;
-      utterance.lang = voice?.lang || 'en-US';
-      utterance.rate = rate || 1.0;
-      utterance.pitch = typeof callbacks.pitch === 'number' ? callbacks.pitch : 1.0;
+    const mergedOpts = {
+      ...options,
+      _rawText: cleanText,
+      provider,
+      voicePreset,
+      apiKey,
+      elevenLabsVoiceId,
+      rate,
+      btnEl
+    };
 
-      utterance.onend = () => {
-        if (myToken !== playToken) return;
-        if (btnEl) btnEl.classList.remove('playing');
-        if (currentBtn === btnEl) currentBtn = null;
-        if (typeof callbacks.onEnd === 'function') callbacks.onEnd();
-      };
+    const useExternal =
+      (provider === 'openai' || provider === 'elevenlabs') && Boolean(String(apiKey).trim());
 
-      utterance.onerror = () => {
-        if (myToken !== playToken) return;
-        if (btnEl) btnEl.classList.remove('playing');
-        if (currentBtn === btnEl) currentBtn = null;
-        if (typeof callbacks.onEnd === 'function') callbacks.onEnd();
-      };
+    if (!useExternal) {
+      if (
+        (provider === 'openai' || provider === 'elevenlabs') &&
+        typeof options.onFallback === 'function'
+      ) {
+        options.onFallback('TTS API 키가 없어 브라우저 기본 음성으로 재생합니다.');
+      }
+      speakWithBrowser(cleanText, myToken, wasActive, mergedOpts);
+      return;
+    }
 
-      speakWithRetry(utterance, myToken);
+    const cacheKey = `${provider}|${voicePreset}|${elevenLabsVoiceId}|${
+      provider === 'openai' ? rate : 1.0
+    }|${cleanText}`;
+
+    if (externalBlobCache.has(cacheKey)) {
+      playExternalBlobUrl(
+        externalBlobCache.get(cacheKey),
+        provider === 'openai' ? 1.0 : rate,
+        myToken,
+        mergedOpts
+      );
+      return;
+    }
+
+    const controller = new AbortController();
+    currentAbortController = controller;
+
+    try {
+      const blob = await fetchExternalTtsBlob(
+        provider,
+        cleanText,
+        mergedOpts,
+        controller.signal
+      );
+      if (myToken !== playToken) return;
+      currentAbortController = null;
+      const blobUrl = cacheExternalBlobUrl(cacheKey, blob);
+      playExternalBlobUrl(
+        blobUrl,
+        provider === 'openai' ? 1.0 : rate,
+        myToken,
+        mergedOpts
+      );
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (myToken !== playToken) return;
+      currentAbortController = null;
+      if (typeof options.onFallback === 'function') {
+        options.onFallback(`${err.message || '외부 TTS 오류'} · 브라우저 음성으로 폴백`);
+      }
+      speakWithBrowser(cleanText, myToken, false, mergedOpts);
+    }
+  }
+
+  function speak(text, rate, btnEl, voiceURI, callbacks = {}) {
+    const savedCfg = getSavedTtsConfig();
+    return speakWithEngine(text, {
+      rate: rate || 1.0,
+      btnEl,
+      voiceURI: voiceURI || '',
+      provider: voiceURI ? 'browser' : savedCfg.provider,
+      voicePreset: voiceURI ? 'browser-auto' : savedCfg.voicePreset,
+      apiKey: savedCfg.apiKey,
+      elevenLabsVoiceId: savedCfg.elevenLabsVoiceId,
+      pitch: callbacks.pitch,
+      onStart: callbacks.onStart,
+      onEnd: callbacks.onEnd,
+      onFallback: callbacks.onFallback
     });
   }
 
@@ -297,7 +647,6 @@
 
   /**
    * Play a list of items sequentially with word-boundary highlighting.
-   * items: [{ text: string }]
    */
   function playQueue(items, options = {}) {
     if (!('speechSynthesis' in window)) {
@@ -401,7 +750,11 @@
   }
 
   window.VloglishTTS = {
+    VOICE_PRESETS,
+    getVoicePresets,
+    findPresetById,
     getEnglishVoices,
+    speakWithEngine,
     speak,
     playRhythm,
     stop,

@@ -37,10 +37,17 @@
       updatedAt: 0,
       streak: { count: 0, lastDate: null },
       completedIds: [],
+      shadowCompletedIds: [],
       bookmarks: [],
       weakIds: [],
       history: [],
-      aiConfig: { provider: 'builtin', apiKey: '' }
+      aiConfig: { provider: 'builtin', apiKey: '' },
+      ttsConfig: {
+        provider: 'browser',
+        voicePreset: 'browser-auto',
+        apiKey: '',
+        elevenLabsVoiceId: ''
+      }
     };
   }
 
@@ -57,7 +64,7 @@
     return 0;
   }
 
-  function mergeWithDefault(raw, preserveLocalApiKey = '') {
+  function mergeWithDefault(raw, preserveLocalApiKey = '', preserveLocalTtsKey = '') {
     const base = defaultState();
     const src = raw && typeof raw === 'object' ? raw : {};
     return {
@@ -66,6 +73,9 @@
       updatedAt: parseUpdatedAt(src.updatedAt),
       streak: { ...base.streak, ...(src.streak || {}) },
       completedIds: Array.isArray(src.completedIds) ? src.completedIds : [],
+      shadowCompletedIds: Array.isArray(src.shadowCompletedIds)
+        ? src.shadowCompletedIds
+        : [],
       bookmarks: Array.isArray(src.bookmarks) ? src.bookmarks : [],
       weakIds: Array.isArray(src.weakIds) ? src.weakIds : [],
       history: Array.isArray(src.history) ? src.history : [],
@@ -74,6 +84,12 @@
         ...(src.aiConfig || {}),
         apiKey:
           (src.aiConfig && src.aiConfig.apiKey) || preserveLocalApiKey || ''
+      },
+      ttsConfig: {
+        ...base.ttsConfig,
+        ...(src.ttsConfig || {}),
+        apiKey:
+          (src.ttsConfig && src.ttsConfig.apiKey) || preserveLocalTtsKey || ''
       }
     };
   }
@@ -166,12 +182,22 @@
       updatedAt: parseUpdatedAt(state.updatedAt) || Date.now(),
       streak: state.streak || { count: 0, lastDate: null },
       completedIds: Array.isArray(state.completedIds) ? state.completedIds : [],
+      shadowCompletedIds: Array.isArray(state.shadowCompletedIds)
+        ? state.shadowCompletedIds
+        : [],
       bookmarks: Array.isArray(state.bookmarks) ? state.bookmarks : [],
       weakIds: Array.isArray(state.weakIds) ? state.weakIds : [],
       history: Array.isArray(state.history) ? state.history : [],
       aiConfig: {
         provider: (state.aiConfig && state.aiConfig.provider) || 'builtin',
         apiKey: ''
+      },
+      ttsConfig: {
+        provider: (state.ttsConfig && state.ttsConfig.provider) || 'browser',
+        voicePreset: (state.ttsConfig && state.ttsConfig.voicePreset) || 'browser-auto',
+        apiKey: '',
+        elevenLabsVoiceId:
+          (state.ttsConfig && state.ttsConfig.elevenLabsVoiceId) || ''
       }
     };
   }
@@ -349,6 +375,35 @@
   }
 
   /**
+   * Record or toggle completion of a movie-dialogue shadowing line.
+   * Only the completion ID (and streak) is synced; audio recordings stay in memory only.
+   */
+  function recordShadowingCompletion(lineId, completed = true) {
+    const id = String(lineId || '').trim();
+    if (!id) return loadState();
+    const state = loadState();
+    const set = new Set(Array.isArray(state.shadowCompletedIds) ? state.shadowCompletedIds : []);
+    if (completed) {
+      set.add(id);
+      const today = getTodayStr();
+      const yesterday = getYesterdayStr();
+      if (state.streak.lastDate === today) {
+        // Already studied today
+      } else if (state.streak.lastDate === yesterday) {
+        state.streak.count += 1;
+        state.streak.lastDate = today;
+      } else {
+        state.streak.count = 1;
+        state.streak.lastDate = today;
+      }
+    } else {
+      set.delete(id);
+    }
+    state.shadowCompletedIds = Array.from(set);
+    return saveState(state);
+  }
+
+  /**
    * Record a bookmark review session (blank / dictation), updating weakIds and history
    * without disturbing completedIds or daily streak rules unless needed.
    */
@@ -377,6 +432,35 @@
     return saveState(state);
   }
 
+  /**
+   * Record or toggle completion of a movie-dialogue shadowing line.
+   * Only the completion ID (and streak) is synced; audio recordings stay in memory only.
+   */
+  function recordShadowingCompletion(lineId, completed = true) {
+    const id = String(lineId || '').trim();
+    if (!id) return loadState();
+    const state = loadState();
+    const set = new Set(Array.isArray(state.shadowCompletedIds) ? state.shadowCompletedIds : []);
+    if (completed) {
+      set.add(id);
+      const today = getTodayStr();
+      const yesterday = getYesterdayStr();
+      if (state.streak.lastDate === today) {
+        // Already studied today
+      } else if (state.streak.lastDate === yesterday) {
+        state.streak.count += 1;
+        state.streak.lastDate = today;
+      } else {
+        state.streak.count = 1;
+        state.streak.lastDate = today;
+      }
+    } else {
+      set.delete(id);
+    }
+    state.shadowCompletedIds = Array.from(set);
+    return saveState(state);
+  }
+
   function toggleBookmark(id, forceValue) {
     const state = loadState();
     const idx = state.bookmarks.indexOf(id);
@@ -401,6 +485,26 @@
     return saved.aiConfig;
   }
 
+  function saveTtsConfig({ provider, voicePreset, apiKey, elevenLabsVoiceId } = {}) {
+    const state = loadState();
+    const prev = state.ttsConfig || {};
+    const cleanedKey =
+      apiKey !== undefined
+        ? String(apiKey || '').replace(/[\r\n]+/g, '').trim()
+        : prev.apiKey || '';
+    state.ttsConfig = {
+      provider: provider || prev.provider || 'browser',
+      voicePreset: voicePreset || prev.voicePreset || 'browser-auto',
+      apiKey: cleanedKey,
+      elevenLabsVoiceId:
+        elevenLabsVoiceId !== undefined
+          ? String(elevenLabsVoiceId || '').trim()
+          : prev.elevenLabsVoiceId || ''
+    };
+    const saved = saveState(state);
+    return saved.ttsConfig;
+  }
+
   /**
    * Startup or manual sync: compare updatedAt between local and remote.
    */
@@ -413,7 +517,8 @@
       if (remoteRaw) {
         const remote = mergeWithDefault(
           remoteRaw,
-          local.aiConfig && local.aiConfig.apiKey
+          local.aiConfig && local.aiConfig.apiKey,
+          local.ttsConfig && local.ttsConfig.apiKey
         );
         if (!forcePush && remote.updatedAt > (local.updatedAt || 0)) {
           const profiles = loadProfiles();
@@ -1250,8 +1355,10 @@
     getEffectiveStreak,
     recordStudySession,
     recordReviewSession,
+    recordShadowingCompletion,
     toggleBookmark,
     saveAiConfig,
+    saveTtsConfig,
     getActiveUser,
     getEffectiveUserId,
     getSavedUserNames,

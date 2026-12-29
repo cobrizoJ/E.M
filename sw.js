@@ -1,14 +1,16 @@
-const CACHE_NAME = 'em-vlog-cache-v13';
+const CACHE_NAME = 'em-vlog-cache-v15';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './css/styles.css',
   './data/expressions.js',
+  './data/movie_sample.json',
   './js/storage.js',
   './js/tts.js',
   './js/evaluator.js',
   './js/review.js',
+  './js/shadowing.js',
   './js/app.js',
   './manifest.json'
 ];

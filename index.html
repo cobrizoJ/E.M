@@ -59,8 +59,18 @@
   </header>
 
   <main class="main-container">
+    <!-- App Mode Switcher -->
+    <div class="app-mode-bar" role="tablist" aria-label="학습 모드 전환">
+      <button type="button" class="app-mode-btn active" id="modeWritingBtn" data-app-mode="writing" role="tab" aria-selected="true">
+        ✍️ 영작 &amp; 표현 학습
+      </button>
+      <button type="button" class="app-mode-btn" id="modeShadowingBtn" data-app-mode="shadowing" role="tab" aria-selected="false">
+        🎙️ 영화 대사 쉐도잉
+      </button>
+    </div>
+
     <!-- Hero & Daily Quiz Generator -->
-    <section class="hero-card">
+    <section class="hero-card" id="heroCard">
       <h2>오늘의 브이로그 핵심 표현 5개, 직접 영작하고 쉐도잉까지!</h2>
 
       <div class="generator-controls">
@@ -156,6 +166,59 @@
           <span style="font-size:12.5px;color:var(--muted);" id="raProgressLabel">총 0개 문장 · 줄을 클릭하면 해당 위치부터 재생됩니다</span>
           <a class="ext-link" href="https://readaloud.com/" target="_blank" rel="noopener noreferrer">🌐 ReadAloud.com에서 열기 ↗</a>
         </div>
+      </div>
+    </section>
+
+    <!-- Speaking & Shadowing Studio View -->
+    <section id="shadowingSection" class="hidden" aria-label="영화 대사 스피킹 쉐도잉">
+      <div class="shadow-hero-card">
+        <div class="shadow-hero-top">
+          <div>
+            <span class="editorial-kicker" style="margin-bottom:4px;">SPEAKING &amp; SOUND-LINK SHADOWING</span>
+            <h2>영화·영상 대사 소리 고리 쉐도잉</h2>
+            <p class="progress-text">단어 1:1이 아닌 실제 붙는 <strong>소리 덩어리(연음·약화·묵음)</strong> 단위로 듣고, 내 목소리를 녹음해 비교해 보세요. (녹음은 브라우저 메모리에만 임시 저장됩니다)</p>
+          </div>
+          <span class="stat-pill" id="shadowProgressBadge">🎙️ 0/0 쉐도잉 완료</span>
+        </div>
+
+        <div class="shadow-db-toolbar">
+          <div class="shadow-filter-group">
+            <select id="shadowMovieFilter" class="ra-select" aria-label="영화/작품 필터">
+              <option value="all">전체 작품</option>
+            </select>
+            <label class="shadow-voice-select-wrap">
+              <span>🎙️ 음성 화자</span>
+              <select id="shadowVoicePresetSelect" class="ra-select" aria-label="음성 화자 선택"></select>
+            </label>
+          </div>
+          <div class="action-group">
+            <input type="file" id="shadowDbFileInput" accept=".json,.csv,.xlsx,.xls" class="hidden" />
+            <button type="button" class="btn-secondary btn-compact" id="shadowUploadDbBtn">
+              📂 대사 DB 업로드 (JSON/CSV)
+            </button>
+            <input type="file" id="shadowAudioFilesInput" accept="audio/*" multiple class="hidden" />
+            <button type="button" class="btn-secondary btn-compact" id="shadowUploadAudioBtn">
+              🎵 로컬 오디오 클립 연결
+            </button>
+            <button type="button" class="btn-secondary btn-compact" id="shadowTemplateBtn">
+              📥 CSV 양식
+            </button>
+            <button type="button" class="btn-secondary btn-compact" id="shadowResetSampleBtn">
+              🔄 샘플 복원
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="shadow-workspace">
+        <div class="shadow-active-card" id="shadowActiveCard"></div>
+        <aside class="shadow-queue-card" aria-label="대사 목록">
+          <div class="shadow-queue-head">
+            <h4>🎬 대사 클립 목록</h4>
+            <span class="progress-text">클릭해 이동</span>
+          </div>
+          <div class="shadow-line-list" id="shadowLineList"></div>
+        </aside>
       </div>
     </section>
   </main>
@@ -588,6 +651,25 @@
         <p class="form-error-msg hidden" id="settingsKeyError" role="alert"></p>
       </div>
       <div class="form-field" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+        <label for="ttsProviderSelect">🎙️ 음성 화자 선택 (TTS 엔진 &amp; 프리셋)</label>
+        <div class="form-row-2" style="margin-top:6px;">
+          <select id="ttsProviderSelect" aria-label="TTS 음성 엔진">
+            <option value="browser">브라우저 기본 음성 (무료)</option>
+            <option value="openai">OpenAI TTS (고품질 원어민)</option>
+            <option value="elevenlabs">ElevenLabs TTS (스튜디오 보이스)</option>
+          </select>
+          <select id="ttsVoicePresetSelect" aria-label="음성 화자 프리셋"></select>
+        </div>
+      </div>
+      <div class="form-field hidden" id="ttsApiKeyField">
+        <label for="ttsApiKeyInput">TTS API 키 (OpenAI / ElevenLabs · 미입력 시 브라우저 음성으로 자동 폴백)</label>
+        <input type="password" id="ttsApiKeyInput" placeholder="OpenAI (sk-...) 또는 ElevenLabs API 키" />
+      </div>
+      <div class="form-field hidden" id="ttsElevenVoiceIdField">
+        <label for="ttsElevenVoiceIdInput">ElevenLabs Voice ID (직접 입력 시)</label>
+        <input type="text" id="ttsElevenVoiceIdInput" placeholder="예: 21m00Tcm4TlvDq8ikWAM" autocomplete="off" />
+      </div>
+      <div class="form-field" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
         <label for="gsWebAppUrlInput">☁️ Google 시트 동기화 (Apps Script 웹 앱 URL)</label>
         <input type="url" id="gsWebAppUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
         <p style="font-size:12px;color:var(--muted);margin-top:6px;">
@@ -647,6 +729,7 @@
   <script defer src="js/tts.js"></script>
   <script defer src="js/evaluator.js"></script>
   <script defer src="js/review.js"></script>
+  <script defer src="js/shadowing.js"></script>
   <script defer src="js/app.js"></script>
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {

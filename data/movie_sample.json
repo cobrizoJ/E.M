@@ -1,0 +1,217 @@
+[
+  {
+    "id": "mov-001",
+    "movieTitle": "The Intern (인턴)",
+    "scene": "오피스 첫 출근 · 커피 머신 앞 대화",
+    "startSec": 0,
+    "endSec": 4.2,
+    "audioUrl": "",
+    "en": "I just wanted to check in and see how you're holding up.",
+    "ko": "그냥 잘 지내고 있는지 안부 좀 확인하려고 왔어요.",
+    "soundLinks": [
+      {
+        "chunk": "I just wanted to",
+        "linkKo": "아이 저스트 워니투",
+        "rule": "탈락·연음 (t 약화)"
+      },
+      {
+        "chunk": "check in and",
+        "linkKo": "체키낸",
+        "rule": "연음·자음탈락"
+      },
+      {
+        "chunk": "see how you're",
+        "linkKo": "씨 하우여",
+        "rule": "약화 (you're)"
+      },
+      {
+        "chunk": "holding up",
+        "linkKo": "홀딩업",
+        "rule": "연음"
+      }
+    ],
+    "expressions": [
+      {
+        "expression": "check in",
+        "meaning": "안부를 확인하다, 상황을 체크하다",
+        "contextNote": "상대방이 바쁘거나 힘든 시기를 보낼 때 가볍게 안부를 묻는 오피스·일상 단골 표현"
+      },
+      {
+        "expression": "hold up",
+        "meaning": "(어려운 상황에서) 잘 버티다, 잘 지내다",
+        "contextNote": "How are you holding up? 형태로 힘든 일 후 컨디션을 물을 때 자주 쓰임"
+      }
+    ]
+  },
+  {
+    "id": "mov-002",
+    "movieTitle": "Notting Hill (노팅힐)",
+    "scene": "서점 앞 · 우연한 재회",
+    "startSec": 4.5,
+    "endSec": 8.8,
+    "audioUrl": "",
+    "en": "Did you have a chance to look over what I sent you?",
+    "ko": "제가 보내드린 거 한번 훑어볼 시간 있으셨나요?",
+    "soundLinks": [
+      {
+        "chunk": "Did you",
+        "linkKo": "디쥬",
+        "rule": "구개음화·연음"
+      },
+      {
+        "chunk": "have a chance to",
+        "linkKo": "해버 챈스투",
+        "rule": "연음·약화"
+      },
+      {
+        "chunk": "look over",
+        "linkKo": "루코버",
+        "rule": "연음"
+      },
+      {
+        "chunk": "what I sent you",
+        "linkKo": "와라이 센츄",
+        "rule": "탄설음·구개음화"
+      }
+    ],
+    "expressions": [
+      {
+        "expression": "have a chance to",
+        "meaning": "~할 시간/기회가 되다",
+        "contextNote": "상대에게 부담을 주지 않고 했는지 정중히 물어볼 때 Did you have a chance to ~? 패턴으로 사용"
+      },
+      {
+        "expression": "look over",
+        "meaning": "훑어보다, 대강 검토하다",
+        "contextNote": "서류나 메시지를 빠르게 확인한다는 뉘앙스의 구동사"
+      }
+    ]
+  },
+  {
+    "id": "mov-003",
+    "movieTitle": "La La Land (라라랜드)",
+    "scene": "오디션 후 카페 · 솔직한 속마음",
+    "startSec": 9.0,
+    "endSec": 13.5,
+    "audioUrl": "",
+    "en": "I'm kind of burnt out, so let's just call it a day.",
+    "ko": "좀 지쳐서 오늘은 이만 마무리하는 게 좋겠어요.",
+    "soundLinks": [
+      {
+        "chunk": "I'm kind of",
+        "linkKo": "아임 카이너",
+        "rule": "축약·약화"
+      },
+      {
+        "chunk": "burnt out",
+        "linkKo": "번타웃",
+        "rule": "연음"
+      },
+      {
+        "chunk": "so let's just",
+        "linkKo": "쏘 렛츠저스",
+        "rule": "자음탈락 (t 묵음)"
+      },
+      {
+        "chunk": "call it a day",
+        "linkKo": "컬리러데이",
+        "rule": "연음·탄설음"
+      }
+    ],
+    "expressions": [
+      {
+        "expression": "kind of",
+        "meaning": "좀, 약간, 뭐랄까",
+        "contextNote": "직설적인 표현을 부드럽게 완화할 때 원어민이 입에 달고 사는 쿠션어 (카이너)"
+      },
+      {
+        "expression": "call it a day",
+        "meaning": "오늘은 이만 마치다, 작업을 끝내다",
+        "contextNote": "일이나 연습을 그만하고 쉴 때 쓰는 대표적인 원어민 관용구"
+      }
+    ]
+  },
+  {
+    "id": "mov-004",
+    "movieTitle": "About Time (어바웃 타임)",
+    "scene": "저녁 식사 · 사소한 해프닝",
+    "startSec": 14.0,
+    "endSec": 18.2,
+    "audioUrl": "",
+    "en": "Wait, you guys are not gonna believe what happened at work.",
+    "ko": "잠깐, 너희들 오늘 회사에서 무슨 일 있었는지 들으면 안 믿길 걸.",
+    "soundLinks": [
+      {
+        "chunk": "you guys are",
+        "linkKo": "유 가이저",
+        "rule": "연음"
+      },
+      {
+        "chunk": "not gonna",
+        "linkKo": "낫 거너",
+        "rule": "축약 (going to)"
+      },
+      {
+        "chunk": "believe what",
+        "linkKo": "빌리브 왓",
+        "rule": "연결"
+      },
+      {
+        "chunk": "happened at work",
+        "linkKo": "해픈댓 워크",
+        "rule": "연음·t 약화"
+      }
+    ],
+    "expressions": [
+      {
+        "expression": "You guys",
+        "meaning": "너희들, 얘들아",
+        "contextNote": "친구·동료 여러 명에게 이야기를 꺼내며 시선을 끌 때 사용"
+      },
+      {
+        "expression": "not gonna believe",
+        "meaning": "믿기 힘들 것이다, 대박 사건이다",
+        "contextNote": "흥미진진한 에피소드를 시작하기 전에 기대감을 높이는 구어체 패턴"
+      }
+    ]
+  },
+  {
+    "id": "mov-005",
+    "movieTitle": "Good Will Hunting (굿 윌 헌팅)",
+    "scene": "공원 벤치 · 진심 어린 조언",
+    "startSec": 18.5,
+    "endSec": 23.0,
+    "audioUrl": "",
+    "en": "It's not your fault, so don't beat yourself up over it.",
+    "ko": "네 잘못이 아니니까 그 일로 너무 자책하지 마.",
+    "soundLinks": [
+      {
+        "chunk": "It's not your",
+        "linkKo": "잇츠 나츄어",
+        "rule": "구개음화 (t+y)"
+      },
+      {
+        "chunk": "so don't",
+        "linkKo": "쏘 돈",
+        "rule": "묵음 (어말 t)"
+      },
+      {
+        "chunk": "beat yourself up",
+        "linkKo": "비쳐셀펍",
+        "rule": "구개음화·연음"
+      },
+      {
+        "chunk": "over it",
+        "linkKo": "오버릿",
+        "rule": "연음"
+      }
+    ],
+    "expressions": [
+      {
+        "expression": "beat yourself up",
+        "meaning": "자책하다, 스스로를 몰아세우다",
+        "contextNote": "실수하거나 후회하는 친구를 위로할 때 'Don't beat yourself up'으로 자주 사용"
+      }
+    ]
+  }
+]
