@@ -8,6 +8,7 @@
  */
 (function () {
   const MOVIE_DB_STORAGE_KEY = 'vloglish_movie_dialogue_db_v1';
+  const AUDIO_META_STORAGE_KEY = 'vloglish_shadow_audio_meta_v1';
 
   const FALLBACK_SAMPLE_LINES = [
     {
@@ -50,8 +51,9 @@
     isPlayingNative: false,
     isPlayingMine: false,
     isRecording: false,
-    localAudioMap: new Map(), // filename(lowercase) -> objectUrl
-    recordingsMap: new Map()  // lineId -> { url, mimeType, createdAt }
+    sessionAudioMap: new Map(), // normalizedKey -> { url, fileName }
+    persistedAudioMeta: {},     // lineId -> fileName (persisted in localStorage, no blob: URLs)
+    recordingsMap: new Map()    // lineId -> { url, mimeType, createdAt }
   };
 
   let deps = {
@@ -236,17 +238,148 @@
     return filtered[idx];
   }
 
-  function resolveAudioUrl(rawAudioUrl) {
-    const raw = String(rawAudioUrl || '').trim();
-    if (!raw) return '';
-    const baseName = raw.split(/[\\/]/).pop().toLowerCase();
-    if (state.localAudioMap.has(raw.toLowerCase())) {
-      return state.localAudioMap.get(raw.toLowerCase());
+  function loadPersistedAudioMeta() {
+    try {
+      const raw = localStorage.getItem(AUDIO_META_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
     }
-    if (baseName && state.localAudioMap.has(baseName)) {
-      return state.localAudioMap.get(baseName);
+  }
+
+  function savePersistedAudioMeta(meta) {
+    try {
+      localStorage.setItem(AUDIO_META_STORAGE_KEY, JSON.stringify(meta || {}));
+    } catch {
+      // ignore quota errors
     }
-    return raw;
+  }
+
+  function normalizeStem(name) {
+    return String(name || '')
+      .split(/[\\/]/)
+      .pop()
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9가-힣]+/g, '');
+  }
+
+  function getFileStem(name) {
+    return String(name || '')
+      .split(/[\\/]/)
+      .pop()
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  function buildLineCandidateKeys(line, idx = 0) {
+    const keys = [];
+    const pushKey = (k) => {
+      const clean = String(k || '').toLowerCase().trim();
+      if (clean && !keys.includes(clean)) keys.push(clean);
+    };
+
+    const rawUrl = String(line.audioUrl || '').trim();
+    if (rawUrl && !/^https?:\/\//i.test(rawUrl) && !/^data:/i.test(rawUrl)) {
+      const base = rawUrl.split(/[\\/]/).pop().toLowerCase();
+      pushKey(rawUrl);
+      pushKey(base);
+      pushKey(getFileStem(base));
+      pushKey(normalizeStem(base));
+    }
+
+    const persistedName = state.persistedAudioMeta[line.id];
+    if (persistedName) {
+      pushKey(persistedName);
+      pushKey(getFileStem(persistedName));
+      pushKey(normalizeStem(persistedName));
+    }
+
+    if (line.id) {
+      pushKey(line.id);
+      pushKey(normalizeStem(line.id));
+    }
+
+    const num1 = idx + 1;
+    const pad2 = String(num1).padStart(2, '0');
+    const pad3 = String(num1).padStart(3, '0');
+    [
+      `clip_${pad2}`,
+      `clip-${pad2}`,
+      `clip${pad2}`,
+      `clip_${pad3}`,
+      `clip_${num1}`,
+      `clip-${num1}`,
+      pad2,
+      pad3
+    ].forEach(pushKey);
+
+    if (Number.isFinite(line.startSec)) {
+      const secInt = Math.round(line.startSec);
+      const secStr = String(line.startSec).replace('.', '_');
+      pushKey(`clip_${secStr}`);
+      pushKey(`clip_${secInt}`);
+      pushKey(`${secInt}s`);
+      pushKey(normalizeStem(`start_${secStr}`));
+    }
+
+    const words = String(line.en || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length) {
+      pushKey(words.join('_'));
+      pushKey(words.join('-'));
+      pushKey(words.join(''));
+      if (words.length > 4) {
+        const shortWords = words.slice(0, 4);
+        pushKey(shortWords.join('_'));
+        pushKey(shortWords.join('-'));
+        pushKey(shortWords.join(''));
+      }
+    }
+
+    return keys;
+  }
+
+  function getLineAudioStatus(line, idx = 0) {
+    if (!line) return { status: 'tts_only', src: '', fileName: '', isLocalSession: false };
+
+    const candidates = buildLineCandidateKeys(line, idx);
+    for (const key of candidates) {
+      if (state.sessionAudioMap.has(key)) {
+        const entry = state.sessionAudioMap.get(key);
+        if (entry && entry.url) {
+          return {
+            status: 'connected',
+            src: entry.url,
+            fileName: entry.fileName,
+            isLocalSession: true
+          };
+        }
+      }
+    }
+
+    const rawUrl = String(line.audioUrl || '').trim();
+    if (/^(https?:\/\/|data:|blob:)/i.test(rawUrl)) {
+      return { status: 'connected', src: rawUrl, fileName: rawUrl, isLocalSession: false };
+    }
+
+    const expectedName = rawUrl || state.persistedAudioMeta[line.id] || '';
+    if (expectedName) {
+      return {
+        status: 'reconnect_needed',
+        src: '',
+        fileName: expectedName,
+        isLocalSession: false
+      };
+    }
+
+    return { status: 'tts_only', src: '', fileName: '', isLocalSession: false };
   }
 
   function getRuleBadgeClass(ruleText) {
@@ -296,7 +429,7 @@
     stopMyPlayback();
   }
 
-  function playLineWithTtsFallback(line, token) {
+  function playLineWithTtsExplicit(line, token) {
     if (token !== playSessionToken) return;
     if (!window.VloglishTTS || typeof window.VloglishTTS.speak !== 'function') {
       state.isPlayingNative = false;
@@ -314,12 +447,34 @@
         if (state.isLooping) {
           loopTimer = setTimeout(() => {
             if (state.isLooping && token === playSessionToken) {
-              playCurrentNative();
+              playLineWithTtsExplicit(line, token);
             }
           }, 1100);
         }
       }
     });
+  }
+
+  function playCurrentTtsOnly() {
+    const line = getCurrentLine();
+    if (!line) return;
+    stopMyPlayback();
+    const keepLoop = state.isLooping;
+    stopNativePlayback({ keepLoop });
+    playLineWithTtsExplicit(line, playSessionToken);
+  }
+
+  function formatAudioErrorLabel(audio, err, src) {
+    const code = audio && audio.error ? audio.error.code : null;
+    const codeMap = {
+      1: 'MEDIA_ERR_ABORTED(1)',
+      2: 'MEDIA_ERR_NETWORK(2)',
+      3: 'MEDIA_ERR_DECODE(3)',
+      4: 'MEDIA_ERR_SRC_NOT_SUPPORTED(4)'
+    };
+    const codeText = code ? codeMap[code] || `code=${code}` : err && err.name ? err.name : 'unknown';
+    const shortSrc = String(src || '').slice(0, 60);
+    return { codeText, shortSrc };
   }
 
   function playCurrentNative() {
@@ -331,13 +486,21 @@
     stopNativePlayback({ keepLoop });
     const myToken = playSessionToken;
 
-    const resolvedUrl = resolveAudioUrl(line.audioUrl);
-    if (!resolvedUrl) {
-      playLineWithTtsFallback(line, myToken);
+    const audioStatus = getLineAudioStatus(line, state.currentIndex);
+    if (audioStatus.status === 'reconnect_needed') {
+      deps.showToast(
+        `⚠️ '${audioStatus.fileName}' 파일 재연결이 필요합니다. [📂 클립 재연결] 또는 [🗣️ TTS로 듣기]를 눌러 주세요.`,
+        3800
+      );
       return;
     }
 
-    const audio = new Audio(resolvedUrl);
+    if (audioStatus.status !== 'connected' || !audioStatus.src) {
+      playLineWithTtsExplicit(line, myToken);
+      return;
+    }
+
+    const audio = new Audio(audioStatus.src);
     audio.playbackRate = state.rate;
     nativeAudio = audio;
     state.isPlayingNative = true;
@@ -381,18 +544,36 @@
       }
     });
 
-    audio.onended = finishClip;
-    audio.onerror = () => {
+    const handleClipFailure = (err) => {
       if (myToken !== playSessionToken) return;
+      if (segmentWatcher) {
+        clearInterval(segmentWatcher);
+        segmentWatcher = null;
+      }
+      const { codeText, shortSrc } = formatAudioErrorLabel(audio, err, audio.currentSrc || audioStatus.src);
+      console.error('[Shadowing Audio Error]', {
+        code: audio && audio.error ? audio.error.code : null,
+        codeText,
+        src: audio.currentSrc || audioStatus.src,
+        fileName: audioStatus.fileName,
+        error: err
+      });
       nativeAudio = null;
-      deps.showToast('오디오 클립을 불러오지 못해 TTS 음성으로 재생합니다.');
-      playLineWithTtsFallback(line, myToken);
+      state.isPlayingNative = false;
+      state.isLooping = false;
+      updateTransportButtons();
+      deps.showToast(
+        `❌ 오디오 재생 실패 (${codeText} · ${shortSrc}) — [파일 다시 재생] 또는 [TTS로 듣기]를 선택해 주세요.`,
+        4800
+      );
     };
 
-    audio.play().catch(() => {
-      if (myToken !== playSessionToken) return;
-      nativeAudio = null;
-      playLineWithTtsFallback(line, myToken);
+    audio.onended = finishClip;
+    audio.onerror = () => handleClipFailure(null);
+
+    audio.play().catch((err) => {
+      if (err && err.name === 'AbortError') return;
+      handleClipFailure(err);
     });
   }
 
@@ -500,13 +681,20 @@
     const recordBtn = document.getElementById('shadowRecordBtn');
     const playMineBtn = document.getElementById('shadowPlayMineBtn');
     const line = getCurrentLine();
+    const audioStatus = getLineAudioStatus(line, state.currentIndex);
     const hasRec = Boolean(line && state.recordingsMap.has(line.id));
 
     if (playNativeBtn) {
       playNativeBtn.classList.toggle('playing', state.isPlayingNative);
-      playNativeBtn.textContent = state.isPlayingNative
-        ? '⏹️ 클립 정지'
-        : '🔊 원어민 클립 다시 듣기';
+      if (audioStatus.status === 'connected') {
+        playNativeBtn.textContent = state.isPlayingNative
+          ? '🔄 파일 처음부터 재생'
+          : '🔊 파일 다시 재생';
+      } else {
+        playNativeBtn.textContent = state.isPlayingNative
+          ? '🔄 음성 처음부터 재생'
+          : '🔊 원어민 음성 듣기';
+      }
     }
     if (loopBtn) {
       loopBtn.classList.toggle('active', state.isLooping);
@@ -579,13 +767,19 @@
         .map((line, idx) => {
           const isActive = idx === state.currentIndex;
           const isDone = completedSet.has(line.id);
-          const hasClip = Boolean(resolveAudioUrl(line.audioUrl));
+          const audioStatus = getLineAudioStatus(line, idx);
+          const clipLabel =
+            audioStatus.status === 'connected'
+              ? ' · 🎵 클립'
+              : audioStatus.status === 'reconnect_needed'
+              ? ' · ⚠️ 재연결'
+              : ' · 🗣️ TTS';
           return `
             <button type="button" class="shadow-line-item${isActive ? ' active' : ''}${isDone ? ' done' : ''}" data-shadow-idx="${idx}">
               <span class="shadow-item-num">${isDone ? '✅' : idx + 1}</span>
               <span class="shadow-item-body">
                 <span class="shadow-item-en">${escapeHtml(line.en)}</span>
-                <span class="shadow-item-meta">${escapeHtml(line.movieTitle)} · ${escapeHtml(line.scene)}${hasClip ? ' · 🎵 클립' : ' · 🗣️ TTS'}</span>
+                <span class="shadow-item-meta">${escapeHtml(line.movieTitle)} · ${escapeHtml(line.scene)}${clipLabel}</span>
               </span>
             </button>
           `;
@@ -616,7 +810,7 @@
     const saved = window.VloglishStorage ? window.VloglishStorage.loadState() : {};
     const completedSet = new Set(Array.isArray(saved.shadowCompletedIds) ? saved.shadowCompletedIds : []);
     const isDone = completedSet.has(line.id);
-    const resolvedClip = resolveAudioUrl(line.audioUrl);
+    const audioStatus = getLineAudioStatus(line, state.currentIndex);
     const hasRec = state.recordingsMap.has(line.id);
     const timeRange =
       line.endSec > line.startSec
@@ -664,8 +858,18 @@
           <span class="context-tag">🎬 ${escapeHtml(line.movieTitle)}</span>
           <span class="shadow-scene-pill">${escapeHtml(line.scene)}</span>
           ${timeRange ? `<span class="shadow-time-pill">⏱️ ${escapeHtml(timeRange)}</span>` : ''}
-          <span class="shadow-source-pill ${resolvedClip ? 'is-clip' : 'is-tts'}">${
-            resolvedClip ? '🎵 오디오 클립 연결됨' : '🗣️ TTS 폴백 재생'
+          <span class="shadow-source-pill ${
+            audioStatus.status === 'connected'
+              ? 'is-clip'
+              : audioStatus.status === 'reconnect_needed'
+              ? 'is-reconnect'
+              : 'is-tts'
+          }" title="${escapeHtml(audioStatus.fileName || '')}">${
+            audioStatus.status === 'connected'
+              ? `🎵 오디오 클립 연결됨${audioStatus.fileName ? ` (${escapeHtml(audioStatus.fileName.split(/[\\/]/).pop())})` : ''}`
+              : audioStatus.status === 'reconnect_needed'
+              ? `⚠️ 재연결 필요 (${escapeHtml(audioStatus.fileName.split(/[\\/]/).pop())})`
+              : '🗣️ TTS 재생'
           }</span>
         </div>
         <button type="button" class="shadow-done-btn${isDone ? ' active' : ''}" id="shadowToggleDoneBtn">
@@ -700,7 +904,15 @@
 
       <div class="shadow-controls-bar">
         <div class="shadow-transport-group">
-          <button type="button" class="btn-primary" id="shadowPlayNativeBtn">🔊 원어민 클립 다시 듣기</button>
+          ${
+            audioStatus.status === 'reconnect_needed'
+              ? `<button type="button" class="btn-primary" id="shadowReconnectBtn">📂 클립 재연결</button>
+                 <button type="button" class="btn-secondary" id="shadowPlayTtsBtn">🗣️ TTS로 듣기</button>`
+              : audioStatus.status === 'connected'
+              ? `<button type="button" class="btn-primary" id="shadowPlayNativeBtn">🔊 파일 다시 재생</button>
+                 <button type="button" class="btn-secondary" id="shadowPlayTtsBtn">🗣️ TTS로 듣기</button>`
+              : `<button type="button" class="btn-primary" id="shadowPlayNativeBtn">🔊 원어민 음성 듣기</button>`
+          }
           <button type="button" class="btn-secondary" id="shadowLoopBtn" aria-pressed="false">🔁 구간 반복(루프)</button>
           <select id="shadowRateSelect" class="ra-select" aria-label="쉐도잉 재생 속도">
             <option value="0.75"${state.rate === 0.75 ? ' selected' : ''}>🐢 0.75x</option>
@@ -755,6 +967,21 @@
     if (playNativeBtn) {
       playNativeBtn.addEventListener('click', () => {
         playCurrentNative();
+      });
+    }
+
+    const playTtsBtn = document.getElementById('shadowPlayTtsBtn');
+    if (playTtsBtn) {
+      playTtsBtn.addEventListener('click', () => {
+        playCurrentTtsOnly();
+      });
+    }
+
+    const reconnectBtn = document.getElementById('shadowReconnectBtn');
+    if (reconnectBtn) {
+      reconnectBtn.addEventListener('click', () => {
+        const audioFilesInput = document.getElementById('shadowAudioFilesInput');
+        if (audioFilesInput) audioFilesInput.click();
       });
     }
 
@@ -918,14 +1145,39 @@
     const files = Array.from(fileList || []);
     if (!files.length) return;
     files.forEach((file) => {
-      const key = file.name.toLowerCase();
-      if (state.localAudioMap.has(key)) {
-        URL.revokeObjectURL(state.localAudioMap.get(key));
-      }
-      state.localAudioMap.set(key, URL.createObjectURL(file));
+      const lower = file.name.toLowerCase();
+      const stem = getFileStem(file.name);
+      const norm = normalizeStem(file.name);
+      const url = URL.createObjectURL(file);
+      const entry = { url, fileName: file.name };
+
+      [lower, stem, norm].forEach((k) => {
+        if (!k) return;
+        const prev = state.sessionAudioMap.get(k);
+        if (prev && prev.url && prev.url !== url) {
+          URL.revokeObjectURL(prev.url);
+        }
+        state.sessionAudioMap.set(k, entry);
+      });
     });
+
+    // Persist matched filename per lineId in localStorage (never blob: URLs)
+    const nextMeta = { ...state.persistedAudioMeta };
+    state.lines.forEach((line, idx) => {
+      const candidates = buildLineCandidateKeys(line, idx);
+      for (const k of candidates) {
+        const hit = state.sessionAudioMap.get(k);
+        if (hit && hit.fileName) {
+          nextMeta[line.id] = hit.fileName;
+          break;
+        }
+      }
+    });
+    state.persistedAudioMeta = nextMeta;
+    savePersistedAudioMeta(nextMeta);
+
     renderAll();
-    deps.showToast(`🎵 로컬 오디오 클립 ${files.length}개를 메모리에 연결했어요!`);
+    deps.showToast(`🎵 로컬 오디오 클립 ${files.length}개를 현재 세션 메모리에 연결했어요!`);
   }
 
   function downloadMovieCsvTemplate() {
@@ -969,6 +1221,7 @@
   async function init(options = {}) {
     deps = { ...deps, ...options };
 
+    state.persistedAudioMeta = loadPersistedAudioMeta();
     const localLines = loadMovieDbFromLocal();
     state.lines = localLines || (await fetchSampleMovieDb());
 

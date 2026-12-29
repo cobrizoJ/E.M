@@ -362,16 +362,26 @@
 
     audio.onerror = () => {
       if (myToken !== playToken) return;
+      const errCode = audio && audio.error ? audio.error.code : 'unknown';
+      const src = audio.currentSrc || blobUrl;
+      console.error('[TTS Audio Error]', { code: errCode, src });
       currentExternalAudio = null;
       if (typeof options.onFallback === 'function') {
-        options.onFallback('오디오 재생 실패로 브라우저 음성으로 전환합니다.');
+        options.onFallback(`오디오 재생 실패 (code=${errCode}, src=${String(src).slice(0, 48)}) · 브라우저 음성으로 전환합니다.`);
       }
       speakWithBrowser(options._rawText || '', myToken, false, options);
     };
 
-    audio.play().catch(() => {
+    audio.play().catch((err) => {
       if (myToken !== playToken) return;
+      if (err && err.name === 'AbortError') return;
+      const errCode = audio && audio.error ? audio.error.code : err && err.name ? err.name : 'unknown';
+      const src = audio.currentSrc || blobUrl;
+      console.error('[TTS Audio Play Rejected]', { code: errCode, src, error: err });
       currentExternalAudio = null;
+      if (typeof options.onFallback === 'function') {
+        options.onFallback(`오디오 재생 거부 (code=${errCode}, src=${String(src).slice(0, 48)}) · 브라우저 음성으로 전환합니다.`);
+      }
       speakWithBrowser(options._rawText || '', myToken, false, options);
     });
   }

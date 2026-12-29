@@ -3057,6 +3057,11 @@ body {
   color: var(--warn);
 }
 
+.shadow-source-pill.is-reconnect {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .shadow-done-btn {
   appearance: none;
   border: 1px solid var(--border-strong);
