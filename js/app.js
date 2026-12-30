@@ -2875,6 +2875,26 @@
     return res;
   }
 
+  async function syncSharedMovieLines() {
+    if (!Storage || !Storage.fetchSharedMovieLines) return null;
+    const res = await Storage.fetchSharedMovieLines();
+    const lines =
+      res && Array.isArray(res.lines) && res.lines.length
+        ? res.lines
+        : Storage.getCachedSharedMovieLines
+        ? Storage.getCachedSharedMovieLines()
+        : [];
+
+    if (
+      lines.length &&
+      window.ShadowingStudio &&
+      typeof window.ShadowingStudio.setLines === 'function'
+    ) {
+      window.ShadowingStudio.setLines(lines);
+    }
+    return res;
+  }
+
   function updateSyncTimeLabel(statusText = null) {
     if (!el.lastSyncLabel) return;
     if (statusText) {
@@ -2898,7 +2918,8 @@
     try {
       const [res, sharedRes] = await Promise.all([
         Storage.syncWithRemote({ forcePush: manual }),
-        syncSharedExpressions()
+        syncSharedExpressions(),
+        syncSharedMovieLines()
       ]);
 
       updateHeaderStats();
@@ -3433,6 +3454,7 @@
         if (window.ShadowingStudio && typeof window.ShadowingStudio.renderAll === 'function') {
           window.ShadowingStudio.renderAll();
         }
+        syncSharedMovieLines();
       } else {
         if (el.quizSection) el.quizSection.classList.toggle('hidden', state.view !== 'quiz');
         if (el.feedbackSection) el.feedbackSection.classList.toggle('hidden', state.view !== 'feedback');
@@ -3451,7 +3473,26 @@
       window.ShadowingStudio.init({
         getAllExpressions,
         showToast,
-        onProgressChange: updateHeaderStats
+        onProgressChange: updateHeaderStats,
+        onUploadMovieLines: async (uploadedLines) => {
+          const items = Array.isArray(uploadedLines) ? uploadedLines : [];
+          if (!Storage || !Storage.saveSharedMovieLinesBatch) {
+            showToast(`🎬 ${items.length}개의 영화 대사 클립을 로컬에 불러왔어요!`);
+            return;
+          }
+          showToast(`☁️ 시트 DB에 ${items.length}개 대사를 저장하는 중...`);
+          const res = await Storage.saveSharedMovieLinesBatch(items);
+          if (res && res.ok && res.synced) {
+            if (Array.isArray(res.lines) && res.lines.length && window.ShadowingStudio.setLines) {
+              window.ShadowingStudio.setLines(res.lines);
+            }
+            showToast(`시트 DB에 ${res.count || items.length}개 대사 저장 완료`);
+          } else if (res && res.ok) {
+            showToast(`로컬에 ${res.count || items.length}개 대사 저장됨 (시트 미연동/오프라인)`);
+          } else {
+            showToast((res && res.error) || '대사 DB 저장에 실패했어요.');
+          }
+        }
       });
     }
 

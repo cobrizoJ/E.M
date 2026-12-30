@@ -59,7 +59,8 @@
   let deps = {
     getAllExpressions: () => window.VLOGLISH_EXPRESSIONS || [],
     showToast: (msg) => console.log(msg),
-    onProgressChange: () => {}
+    onProgressChange: () => {},
+    onUploadMovieLines: null
   };
 
   let nativeAudio = null;
@@ -178,13 +179,15 @@
     if (!en) return null;
     const startSec = Number(raw.startSec);
     const endSec = Number(raw.endSec);
+    const rawAudioUrl = String(raw.audioUrl || raw.audio || raw.clip || '').trim();
+    const audioUrl = /^blob:/i.test(rawAudioUrl) ? '' : rawAudioUrl;
     return {
       id: String(raw.id || `mov-${String(idx + 1).padStart(3, '0')}`).trim(),
       movieTitle: String(raw.movieTitle || raw.movie || raw.title || '기타 영화/영상').trim(),
       scene: String(raw.scene || raw.context || '대사 클립').trim(),
       startSec: Number.isFinite(startSec) && startSec >= 0 ? startSec : 0,
       endSec: Number.isFinite(endSec) && endSec > 0 ? endSec : 0,
-      audioUrl: String(raw.audioUrl || raw.audio || raw.clip || '').trim(),
+      audioUrl,
       en,
       ko: String(raw.ko || raw.translation || '').trim(),
       soundLinks: parseSoundLinksField(raw.soundLinks),
@@ -1135,7 +1138,12 @@
       state.currentIndex = 0;
       saveMovieDbToLocal(normalized);
       renderAll();
-      deps.showToast(`🎬 ${normalized.length}개의 영화 대사 클립을 불러왔어요!`);
+
+      if (typeof deps.onUploadMovieLines === 'function') {
+        await deps.onUploadMovieLines(normalized);
+      } else {
+        deps.showToast(`🎬 ${normalized.length}개의 영화 대사 클립을 불러왔어요!`);
+      }
     } catch (err) {
       deps.showToast(`파일 불러오기 실패: ${err.message || '형식 오류'}`);
     }
@@ -1223,7 +1231,14 @@
 
     state.persistedAudioMeta = loadPersistedAudioMeta();
     const localLines = loadMovieDbFromLocal();
-    state.lines = localLines || (await fetchSampleMovieDb());
+    if (localLines && localLines.length) {
+      state.lines = localLines;
+    } else {
+      const sample = await fetchSampleMovieDb();
+      if (!state.lines.length) {
+        state.lines = sample;
+      }
+    }
 
     const movieFilter = document.getElementById('shadowMovieFilter');
     if (movieFilter) {
@@ -1280,9 +1295,37 @@
     renderAll();
   }
 
+  function setLines(rawLines) {
+    const normalized = (Array.isArray(rawLines) ? rawLines : [])
+      .map(normalizeMovieLine)
+      .filter(Boolean);
+    if (!normalized.length) return false;
+
+    const prevSig = JSON.stringify(state.lines);
+    const nextSig = JSON.stringify(normalized);
+    if (prevSig === nextSig) return false;
+
+    state.lines = normalized;
+    const movies = new Set(normalized.map((l) => l.movieTitle));
+    if (state.selectedMovie !== 'all' && !movies.has(state.selectedMovie)) {
+      state.selectedMovie = 'all';
+      state.currentIndex = 0;
+    } else {
+      const filtered = getFilteredLines();
+      if (state.currentIndex >= filtered.length) {
+        state.currentIndex = Math.max(0, filtered.length - 1);
+      }
+    }
+
+    saveMovieDbToLocal(normalized);
+    renderAll();
+    return true;
+  }
+
   window.ShadowingStudio = {
     init,
     renderAll,
+    setLines,
     stopAllAudio
   };
 })();

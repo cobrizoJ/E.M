@@ -8,6 +8,7 @@
   const GS_WEBAPP_URL_KEY = 'vloglish_gs_webapp_url_v1';
   const LAST_SYNC_KEY = 'vloglish_last_sync_at_v1';
   const SHARED_EXPRESSIONS_KEY = 'vloglish_shared_expressions_v1';
+  const SHARED_MOVIE_LINES_KEY = 'vloglish_shared_movie_lines_v1';
 
   const DEFAULT_GS_WEBAPP_URL =
     'https://script.google.com/macros/s/AKfycbz2h40qpObIhSmv2ERkTMGV86d56YxMUUv8HsxIpFWw3ewUf6BC00imRGaslNCbnYfC/exec';
@@ -1086,6 +1087,267 @@
     }
   }
 
+  function sanitizeMovieAudioUrl(rawUrl) {
+    const clean = String(rawUrl || '').trim();
+    if (!clean || /^blob:/i.test(clean)) return '';
+    return clean;
+  }
+
+  function sanitizeMovieLineForStorage(raw, idx = 0) {
+    if (!raw || typeof raw !== 'object') return null;
+    const en = String(raw.en || raw.sentence || raw.text || '').trim();
+    if (!en) return null;
+
+    const startSec = Number(raw.startSec);
+    const endSec = Number(raw.endSec);
+    const id = String(raw.id || `mov-${String(idx + 1).padStart(3, '0')}`).trim();
+
+    return {
+      id,
+      movieTitle: String(raw.movieTitle || raw.movie || raw.title || '기타 영화/영상').trim(),
+      scene: String(raw.scene || raw.context || '대사 클립').trim(),
+      startSec: Number.isFinite(startSec) && startSec >= 0 ? startSec : 0,
+      endSec: Number.isFinite(endSec) && endSec > 0 ? endSec : 0,
+      audioUrl: sanitizeMovieAudioUrl(raw.audioUrl || raw.audio || raw.clip || ''),
+      en,
+      ko: String(raw.ko || raw.translation || '').trim(),
+      soundLinks: Array.isArray(raw.soundLinks)
+        ? raw.soundLinks
+        : String(raw.soundLinks || '').trim(),
+      expressions: Array.isArray(raw.expressions)
+        ? raw.expressions
+        : String(raw.expressions || '').trim(),
+      createdAt: parseUpdatedAt(raw.createdAt) || Date.now(),
+      createdBy: String(raw.createdBy || '').trim()
+    };
+  }
+
+  function getMovieLineDedupKey(line) {
+    const id = String((line && line.id) || '').trim().toLowerCase();
+    if (id) return `id:${id}`;
+    return `en:${String((line && line.en) || '').trim().toLowerCase()}`;
+  }
+
+  function deduplicateMovieLines(list) {
+    const seen = new Set();
+    const result = [];
+    (Array.isArray(list) ? list : []).forEach((item, idx) => {
+      const norm = sanitizeMovieLineForStorage(item, idx);
+      if (!norm) return;
+      const key = getMovieLineDedupKey(norm);
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(norm);
+    });
+    return result;
+  }
+
+  function getCachedSharedMovieLines() {
+    try {
+      const raw = localStorage.getItem(SHARED_MOVIE_LINES_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return deduplicateMovieLines(parsed);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCachedSharedMovieLines(list) {
+    const clean = deduplicateMovieLines(list);
+    try {
+      localStorage.setItem(SHARED_MOVIE_LINES_KEY, JSON.stringify(clean));
+    } catch (e) {
+      console.warn('Failed to save shared movie lines cache:', e);
+    }
+    return clean;
+  }
+
+  function extractSharedMovieLinesPayload(json) {
+    if (Array.isArray(json)) return json;
+    if (!json || typeof json !== 'object') return null;
+    if (json.ok === false || json.error) return null;
+    if (Array.isArray(json.movie_lines)) return json.movie_lines;
+    if (Array.isArray(json.movieLines)) return json.movieLines;
+    if (Array.isArray(json.lines)) return json.lines;
+    if (Array.isArray(json.data)) return json.data;
+    if (Array.isArray(json.items)) return json.items;
+    if (Array.isArray(json.records)) return json.records;
+    if (Array.isArray(json.rows)) return json.rows;
+    if (json.data && Array.isArray(json.data.movie_lines)) return json.data.movie_lines;
+    if (json.data && Array.isArray(json.data.lines)) return json.data.lines;
+    return null;
+  }
+
+  /**
+   * Fetch shared movie lines from Google Sheet (`movie_lines` tab) and cache locally.
+   */
+  async function fetchSharedMovieLines() {
+    const cached = getCachedSharedMovieLines();
+    const url = getWebAppUrl();
+    if (!url) {
+      return { ok: false, source: 'cache', lines: cached, reason: 'no_url' };
+    }
+
+    try {
+      const sep = url.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${url}${sep}action=movie_lines&_t=${Date.now()}`,
+        {
+          method: 'GET',
+          redirect: 'follow',
+          cache: 'no-store'
+        }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text) {
+        return { ok: false, source: 'cache', lines: cached, reason: 'empty_response' };
+      }
+
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { ok: false, source: 'cache', lines: cached, reason: 'invalid_json' };
+      }
+
+      const remoteRows = extractSharedMovieLinesPayload(json);
+      if (!remoteRows) {
+        return { ok: false, source: 'cache', lines: cached, reason: 'unsupported_format' };
+      }
+
+      const remoteNormalized = deduplicateMovieLines(remoteRows);
+      const now = Date.now();
+      const remoteKeys = new Set(remoteNormalized.map(getMovieLineDedupKey));
+      const recentLocalOnly = cached.filter(
+        (item) =>
+          !remoteKeys.has(getMovieLineDedupKey(item)) &&
+          now - parseUpdatedAt(item.createdAt) < 120000
+      );
+
+      const merged = saveCachedSharedMovieLines([...remoteNormalized, ...recentLocalOnly]);
+      return { ok: true, source: 'cloud', lines: merged };
+    } catch (err) {
+      return {
+        ok: false,
+        source: 'cache',
+        lines: cached,
+        error: err.message
+      };
+    }
+  }
+
+  /**
+   * Batch-save movie lines to local cache immediately and POST to Google Sheet `movie_lines` tab.
+   */
+  async function saveSharedMovieLinesBatch(items, createdBy, onProgress) {
+    const safeCreatedBy =
+      String(createdBy || getActiveUser() || '익명').trim() || '익명';
+    const cached = getCachedSharedMovieLines();
+    const list = Array.isArray(items) ? items : [];
+    const now = Date.now();
+
+    const normalizedList = [];
+    const seen = new Set();
+    let offset = 0;
+
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue;
+      const normalized = sanitizeMovieLineForStorage(
+        {
+          ...raw,
+          createdBy: String(raw.createdBy || safeCreatedBy).trim() || safeCreatedBy,
+          createdAt: now + offset
+        },
+        cached.length + offset
+      );
+      if (!normalized) continue;
+      const key = getMovieLineDedupKey(normalized);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      normalizedList.push(normalized);
+      offset++;
+    }
+
+    if (!normalizedList.length) {
+      return { ok: false, error: '저장할 유효한 대사 데이터가 없습니다.' };
+    }
+
+    const incomingKeys = new Set(normalizedList.map(getMovieLineDedupKey));
+    const updatedCache = saveCachedSharedMovieLines([
+      ...cached.filter((item) => !incomingKeys.has(getMovieLineDedupKey(item))),
+      ...normalizedList
+    ]);
+
+    const url = getWebAppUrl();
+    if (!url) {
+      return {
+        ok: true,
+        synced: false,
+        count: normalizedList.length,
+        lines: updatedCache,
+        reason: 'no_url'
+      };
+    }
+
+    const CHUNK_SIZE = 35;
+    const total = normalizedList.length;
+    const totalChunks = Math.ceil(total / CHUNK_SIZE);
+    let savedSoFar = 0;
+
+    try {
+      for (let c = 0; c < totalChunks; c++) {
+        const chunk = normalizedList.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+        const body = JSON.stringify({
+          action: 'save_movie_lines_batch',
+          items: chunk,
+          createdBy: safeCreatedBy
+        });
+
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          redirect: 'follow',
+          headers: {
+            'Content-Type': 'text/plain;charset=utf-8'
+          },
+          body
+        });
+
+        savedSoFar += chunk.length;
+        if (typeof onProgress === 'function') {
+          onProgress({
+            saved: savedSoFar,
+            total,
+            chunkIndex: c + 1,
+            totalChunks
+          });
+        }
+
+        if (c < totalChunks - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 180));
+        }
+      }
+
+      setLastSyncAt(Date.now());
+      return {
+        ok: true,
+        synced: true,
+        count: normalizedList.length,
+        lines: updatedCache
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        synced: false,
+        count: normalizedList.length,
+        lines: updatedCache,
+        error: err.message
+      };
+    }
+  }
+
   function parseYouTubeVideoId(rawUrl) {
     const str = String(rawUrl || '').trim();
     if (!str) return '';
@@ -1375,6 +1637,9 @@
     addSharedExpression,
     addSharedExpressionsBatch,
     normalizeSharedExpression,
+    getCachedSharedMovieLines,
+    fetchSharedMovieLines,
+    saveSharedMovieLinesBatch,
     parseYouTubeVideoId,
     fetchYouTubeOembed,
     fetchUrlContent
